@@ -1,0 +1,1259 @@
+---
+title: "Análisis de la rentabilidad de largo plazo de las ICO"
+author: "Juan Camilo Vega Barbosa"
+date: "07/12/2022"
+output:
+  pdf_document: 
+    fig_caption: yes
+  word_document: default
+  htAM_document:
+    df_print: paged
+abstract: Por medio de una aproximación de Aprendizaje de Maquinas, complementada con econometría y técnicas de regularización, se proponen nuevas metodologías para ampliar el entendimiento de la rentabilidad de largo plazo de las Initial Coin Offerings (ICO) o emisiones de criptomonedas, inversiones sobre las que hay todavía un sustancial desconocimiento e incluso resultados no concluyentes dentro de la literatura. Tras utilizar una base de datos de 357 ICO  emitidas entre 2014 y 2018, y de correr algoritmos como Bosque Aleatorio (Random Forest) y Logit-Lasso, se encuentra una correlación positiva entre las ICO No Rentables (en largo plazo) con el interés entre los inversionistas (medido con base a las búsquedas en Google del término ICO) y con volatilidad del sistema financiero (medido con base al VIX). Los resultados muestran que, si bien el interés por estos activos son positivos para la recaudación de fondos, no lo es tanto para quienes entran a este mercado esperando que sus inversiones se valoricen en el tiempo.
+lang: es-CO
+bibliography: references.bib
+header-includes:
+   - \usepackage{caption}
+   - \captionsetup[figure]{font=scriptsize}
+   - |
+    ```{=latex}
+    \providecommand{\keywords}[1]{\textbf{\textit{Palabras Clave---}} #1}
+    ```
+---
+
+```{=latex}
+\keywords{ICO, Initial Coin Offering,  Criptomonedas, Rentabilidad, Largo Plazo, Aprendizaje de Máquinas, Machine Learning, Regularización, Inversiones}
+```
+---
+
+```{r setup, include=FALSE}
+knitr::opts_chunk$set(echo = TRUE)
+ 
+```
+
+```{r Code, include=FALSE}
+library(survival)
+library(survminer)
+library(lubridate)
+library(dplyr)
+library(C50)
+library(randomForest)
+library(caret)
+library(tidyverse)
+library(gmodels)
+library(ggplot2)
+library(psych)
+library(pdp)
+library(vip)
+library(xgboost)
+library(shapr)
+library(DALEX)
+library(knitr)
+library(kableExtra)
+library(xtable)
+
+library(csvread)
+library(AER)
+library(data.table)
+library(expss)
+
+set.seed(821)
+
+#Bases
+icoRR=read.csv2("../datos/ico_categorica.csv", sep = ";", stringsAsFactors = TRUE, header = TRUE, dec = ",", check.names = FALSE)
+
+
+icoR=icoRR
+icoR=icoR[-1]
+icoR=icoR[-1]
+ico=icoR[-2]
+icodRR=read.csv2("../datos/ico_dummies.csv", sep = ";", stringsAsFactors = TRUE, header = TRUE, dec = ",", check.names = FALSE)
+
+
+icodR=icodRR
+icodR=icodR[-1]
+icodR=icodR[-1]
+icod=icodR[-2]
+
+#Partir la base
+set.seed(821)
+train_sample <- sample(357,215)
+ico_train <- ico[train_sample, ]
+ico_test <- ico[-train_sample, ]
+round(prop.table(table(ico_train$Rentabilidad))*100, digits=1)
+round(prop.table(table(ico_test$Rentabilidad))*100, digits=1)
+
+ico_traind <- icod[train_sample, ]
+ico_testd <- icod[-train_sample, ]
+
+
+#Dec Tree
+
+
+
+
+
+#Random Forest
+ico_rf <- randomForest(x=ico_train[-1], y=ico_train$Rentabilidad, importance=TRUE)
+ico_pred_rf <- predict(ico_rf, ico_test)
+
+CrossTable(ico_pred_rf, ico_test$Rentabilidad, prop.chisq=FALSE, prop.c=FALSE, prop.r=FALSE, dnn=c("Estimación", "Resultado"))
+
+#Analisis:
+plot(ico_rf, main = "Error Rates")
+
+
+
+#Desempeño
+
+confusionMatrix(ico_test$Rentabilidad, ico_pred_rf)
+
+
+
+
+
+#Shap Values
+
+
+
+
+explain_rf <- DALEX::explain(model = ico_rf,  
+                             data = ico_train[-1],
+                             y = ico_train$Rentabilidad, label = "")
+shap_ICO <- predict_parts(explainer = explain_rf, 
+                            new_observation = ico_test, 
+                            type = "shap",
+                            B = 25)
+plot(shap_ICO)
+
+plot(shap_ICO, show_boxplots = FALSE)
+
+
+
+```
+
+\newpage
+
+# Introducción
+
+Las *Initial Coin Offering* (ICO), o emisiones de criptomonedas, se han convertido en un importante instrumento de recaudación de fondos para los proyectos emergentes de monedas electrónicas. Según la base de datos de Coindesk, tan solo entre 2014 y 2018 hubo alrededor de 850 ICO que recaudaron más de US\$20.000 millones.
+
+La lógica de las ICO es simple: alguien propone un proyecto (innovar en pagos digitales, contratos inteligentes o financiar un cultivo de papa), la gente contribuye dando dinero y a cambio reciben tokens[^1] o monedas electrónicas de la plataforma. Funcionan de forma similar a una Oferta Pública Inicial (OPI), pues los tokens y las monedas, tal como las acciones, se pueden negociar en plataformas de intercambio. Entonces, las ganancias de los inversionistas tempranos dependen del valor que tomen estos activos: la Capitalización de Mercado (Market Cap).
+
+[^1]: Se considera una criptomoneda cuando la moneda tiene Blockchain propio. Un token es una moneda electrónica que usa el Blockchain de otra platadorma, por ejemplo, la de Ethereum. Las criptomonedas suelen estar asociadas a desarrollos tecnológicos, o innovaciones dentro del mismo ecosistema cripto. Entonces, los usuarios invierten en tecnología. En cambio, los tokens suelen ser usados como mecanismo de financiación de proyectos que no están necesariamente relacionados con el mundo cripto: por ejemplo, se pueden emitir 1.000 tokens para financiar una hectárea de cultivo de papa. Y estos tokens sirven como un título que representa la participación de las ganancias del cultivo para los inversionistas.
+
+> La perspectiva común de las ICO es que brindan una alternativa a las fuentes de financiamiento más tradicionales para el desarrollo de proyectos, como los Ángeles Inversores, los Venture Capital, o las plataformas de Crowdfunding como Kickstarter. En esa capacidad, la creciente prominencia de las ICO se ha atribuido a una menor fricción, mejores términos o la capacidad de eludir las regulaciones y llegar a inversores que, debido a barreras regulatorias o transaccionales, no serían accesibles a través de medios más tradicionales (Bakos & Halaburda, 2020).
+
+En efecto, una emisión de criptomonedas es comparable a un emprendimiento o al lanzamiento de una *startup*. Tal como cualquier negocio, se requiere capital semilla o recursos iniciales para comenzar. Si bien son validas las técnicas tradicionales de financiamiento (ahorros o el endeudamiento), ya hay un mercado consolidado en el que inversionistas ángeles [^2] , fondos de capital de riesgo[^3] o plataformas de inversión colectiva[^4] (Crowdfunding) asignan recursos con base a información ex-ante del desarrollo del proyecto.
+
+[^2]: Son lo por lo general millonarios o personas con excedentes de capital que invierten en varios proyectos a la vez, depositando sumas relativamente pequeñas: US\$10.000 en cada uno. El objetivo es diversificar, esperando que algún proyecto estalle y genere altas rentabilidades (de más de 1.000 % en algunos casos).
+
+[^3]: Son fondos de capital de riesgo que invierten en empresas emergentes que ya registran tendencias claras de ventas, y acumulan cierta inercia que permiten realizar inversiones significativas. En Colombia Rappi es el caso de éxito más famoso de este modelo de financiamiento.
+
+[^4]: Es un modelo en el que muchos inversionistas invierten pequeñas cantidades de dinero: hay casos de inversiones desde US\$1. Para que se logre la masa critica son claves las plataformas de inversión colectiva como Kickstarter, la cual se puede entender como un Marketplace de inversión.
+
+En estos casos son particularmente importantes el discurso (pitch) de los desarrolladores,pues permiten analizar la sostenibilidad, el valor agregado (lo que los hace únicos) y las proyecciones en el proyecto. De hecho, esta práctica (pitch) ha venido popularizándose por medio de series de televisión como *Shark Tank.*
+
+Para las ICO aplican condiciones similares, pues los desarrolladores solo pueden ofrecer información ex-ante del proyecto, como la tecnología que están creando o el impacto de la solución que proponen. Para este mundo, el White Paper sería el equivalente al discurso de inversión, pues es en donde se detalla y centraliza toda la información. De hecho, la literatura relacionada demuestra que este documento es clave para el éxito de las ICO.
+
+En julio de 2013 se realizó la primera ICO: Mastercoin[^5]. Se publicitó como una plataforma que desarrollaría nuevas reglas y protocolos para ampliar los alcances de la red (blockchain) del bitcóin[^6], por ejemplo, para crear nuevas criptomonedas. El proyecto recaudó 4.700 BTC (bitcoins), que para esa época equivalían a US\$500.000. El siguiente hito se dio con la ICO de Ethereum[^7], un proyecto que marcó una revolución en la industria debido a sus aplicaciones para contratos inteligentes. La emisión recaudó más de 31.000 BTC, cerca de US\$18 millones en julio de 2014. 
+
+[^5]: Mastercoin también fue uno de los primeros proyectos en proponer a las criptomonedas como una alternativa de pagos digitales.
+
+[^6]: La primera y más importante criptomoneda del mundo, fue emitida en 2009.
+
+[^7]: Ethereum también es reconocida por ser la principal plataforma la generación de Tokens. Se trata de monedas electrónicas que usan el Blockchain de Ethereum para emitir activos, por ejemplo, un Token para financiar un cultivo de papa.
+
+> El mercado de ICO creció casi a un ritmo constante hasta mediados de 2017. Después, a principios de la segunda mitad de 2017, el mercado se disparó en términos del número de ICO. Este quiebre estructural parece haber sido iniciado por la ICO de Tezos, la más grande en ese momento, recaudando más de US\$\$230 millones. El aumento en el número de ICO vino junto con un incremento sustancial en la capitalización total del mercado y el volumen de negociación (Momtaz, 2021).
+
+## Naturaleza especuladora
+
+Una característica latente de las ICO es que son inversiones de contextos de alta especulación. De hecho, el pico de emisiones coincide con el periodo de mayor valorización del bitcóin: cuando el precio (del bitcóin) pasó de US\$1.000 a US\$19.800 entre enero y diciembre de 2017 (incremento del 1.800%). Esta situación ha llevado a diferentes autoridades a reforzar sus controles y mensajes de alerta sobre este tipo de inversiones.  
+
+Por ejemplo, en noviembre de 2017 la Autoridad Europea de Valores y Mercados (ESMA, por sus siglas en inglés) alertó que las ICO son inversiones muy arriesgadas y altamente especulativas. Indicando que el precio de la moneda o el token suele ser extremadamente volátil y es posible que los inversores no puedan canjearlos durante un período prolongado.
+
+Pero, la especulación no sería el problema sino el incentivo para ciertos inversionistas de este mercado. Fahlenbrach y Frattaroli (2021) demostraron que para al menos la mitad de todos los inversionistas del mercado primario (inversionistas tempranos) el objetivo de participar en ICO parece no ser la compra anticipada de un producto que tienen la intención de usar, sino más bien especulación, ya que venden los tokens antes de que se desarrolle el producto. Es decir, los autores definen especulación como las operaciones de compra y venta en el corto plazo sin relación con el desarrollo o progreso del proyecto cripto.
+
+Parte del problema radica en que las ICO no tienen las mismas herramientas de modelaje y de valoración que otros activos tienen para motivar inversiones de mediano y largo plazo. Aunque esta estrategia imita a una Oferta Pública Inicial (OPI), las técnicas tradicionales de valoración no están diseñadas para criptomonedas: no hay flujos por proyectar, no se puede calcular el Weighted Average Cost of Capital (WACC) y no siempre hay activos subyacentes para analizar los determinantes o drivers de precios (con excepción de las stablecoins).
+
+Si bien no existen técnicas y herramientas de valoración consolidadas para las emisiones de criptomonedas, hay tendencias que permiten entender patrones de inversión en este mercado. Myalo y Glukhov (2019) demostraron que la volatilidad del Ether (la criptomoneda de la plataforma Ethereum) tiene un impacto positivo en el recaudo de la ICO. Para los autores entre mayor fluctuación tenga el mercado, mayor interés muestran los inversionistas. Esto significa que los inversionistas de ICO no solo son especuladores, sino que invierten más en contextos de especulación. 
+
+## Paradoja de inversión
+
+Las características especuladoras de las ICO que demuestran Fahlenbrach y Frattaroli (2021) representa una paradoja, pues estas prácticas no están alineadas con las expectativas declaradas de este mercado. De acuerdo con la encuesta de Binance Research (2021), realizada a 61.000 inversionistas cripto en 178 países, el 55% de los entrevistados reportó que realiza operaciones con criptomonedas como inversiones de largo plazo. Es decir, su interés no es vender en el corto plazo, sino que su dinero se valorice o se mantenga en el tiempo. 
+
+Es un resultado natural pues la encuesta de Binance también indica que el 45% de los usuarios de criptomonedas son empleados. Entonces, tienen limitaciones de tiempo para leer y analizar constantemente las tendencias de mercado para realizar operaciones de corto plazo.  
+
+Si bien las ICO no son las únicas inversiones que tienen disponibles los inversionistas de este mercado (cripto), sí representan una de las mayores oportunidades de retorno.  Ethereum, Tezos[^8], o Ripple[^9] son casos destacados de ICO que han logrado retornos de más de 1.000 % en menos de cinco años. Pero también hay cientos de casos de emisiones en las que su capitalización de mercado permanece debajo de su recaudación. 
+
+[^8]: Es un proyecto que se destaca por sus aplicaciones en contratos inteligentes. Su estructura presenta mejoras en términos de seguridad y estabilidad frente al de Ethereum. Además, incorpora rasgos democráticos ya que los que poseen XTZ (la moneda nativa de Tezos) tienen voz sobbre actualizaciones o cambios en Tezos.
+
+[^9]: Es una de las criptomonedas que más ha crecido y evolucionado desde su lanzamiento en 2013. Su destaca por ser una plataforma eficiente e innovadora de pagos y transacciones entre instituciones y empresas, que ha logrado conquistar mercados por fuera del ecosistema cripto.
+
+Entonces, para los inversionistas cripto las ICO son una opción tentadora. Pero no es claro si estos activos, que son usados principalmente para operaciones de corto plazo en estrategias especuladoras (como explican Fahlenbrach y Frattaroli 2021), se alinean a sus expectativas declaradas.
+
+## Motivación
+
+El objetivo de esta investigación es **estudiar** **la** **rentabilidad de largo plazo de las ICO**. Las expectativas declaradas de los inversionistas cripto (según Binance Research 2021) revelan que su principal objetivo son activos que se valoricen en el tiempo. Pero son inversiones sobre las que hay un sustancial desconocimiento técnico debido a su naturaleza especuladora y por su relativo poco tiempo de existencia. De hecho, la literatura relacionada advierte sobre resultados no concluyentes sobre este mercado que se explicará en la siguiente sección.
+
+De esta manera, la investigación busca aportar con nuevas técnicas o metodologías que amplíen el entendimiento sobre este mercado. Además, se propondrán nuevas variables que no han sido analizadas en la literatura relacionada, por ejemplo, las búsquedas en Google de los términos relacionados con "ICO". Esto con el fin de darle nueva información a los inversionistas y al mismo mercado cripto.
+
+Para esto es preciso encontrar una técnica que tenga un componente predictivo sobre la rentabilidad de largo plazo, permitiendo clasificar estas inversiones entre Rentables y No Rentables; Y este modelo también debe dar información sobre las variables más importantes detrás de esta clasificación, para así obtener nueva información sobre estos activos.
+
+Se propone usar algoritmos de ***Aprendizaje de Máquinas*** **(AM)**, como Bosque Aleatorio (*Random Forest)* y técnicas de Regularización*,* para **predecir y caracterizar la rentabilidad de largo plazo de las ICO.** En la literatura relacionada se usa en la mayoría de casos modelos econométricos, por lo que se busca aportar nueva información por medio de una aproximación de algoritmos de AM.
+
+Estas técnicas (AM) tienen una serie de atributos y propiedades que son ideales para los objetivos de la investigación, y tienen ventajas en términos de versatilidad frente a los modelos usados en la literatura relacionada que se explicarán en la sección del Modelo.
+
+Sin embargo, dado que la aproximación de Aprendizaje de Máquinas es nueva a la luz de la literatura relacionada, se cree conveniente complementar el análisis con modelos econométricos. Por lo que la investigación trabajará metodologías híbridas con el fin de extraer la mayor información posible de la rentabilidad de largo plazo de las ICO.
+
+Finalmente, es preciso aclarar que para esta investigación es más importante reducir las pérdidas para los inversionistas tempranos que generar ganancias. Esto principalmente por cuestiones éticas y por ser responsables con los razonables alcances de los resultados. Lo que implica que se dará particular relevancia (prioridad) a todos los indicadores asociados a la correcta clasificación de ICO No Rentables en el largo plazo. También se ajustará la metodología de los modelos a este enfoque[^10].
+
+[^10]: Para los modelos de clasificación de Aprendizaje de Máquinas se usará como **clase positiva** a las ICO No Rentables en el largo plazo. Y en el modelo económetrico Logit la categoría ICO No Rentable tomará el valor de 1, y por ende las ICO Rentables toman el valor de 0.
+
+# Literatura relacionada
+
+La literatura sobre la emisión de criptomonedas ha crecido en los últimos años, especialmente debido al pico de ICO entre 2017 y 2018. Se trata de un tipo de activo sobre el que hay un sustancial desconocimiento debido a su naturaleza especuladora y por su relativo corto tiempo de existencia. Por esto, sus principales hallazgos se han dado en dos campos : las características o determinantes de las emisiones exitosas; y el análisis de la rentabilidad de estos activos. 
+
+Las publicaciones sobre éxito de las emisiones de criptomonedas no están directamente relacionadas con la rentabilidad de largo plazo, que es el objetivo de esta investigación. Para ellos la definición de éxito varia entre la adopción de la criptomonedas, el listamiento en plataforma de intercambio, el recaudo logrado o que simplemente el proyecto no muera. Sin embargo, esta literatura es relevante para esta investigación pues son un importante punto de referencia metodológico para analizar estos complejos activos.
+
+Por lo que se toman como una oportunidad para detectar modelos y variables relevantes, y de esta manera poder construir una propia metodología con base a los resultados más valiosos y según técnicas ausentes en estos trabajos que puedan representar un valor agregado en la discusión.
+
+Por su parte, las publicaciones sobre la rentabilidad de las ICO claramente sí están relacionados con los objetivos de esta investigación. Si bien también son un importante punto de referencia metodológico para analizar estos activos, son a su vez vitales para entender el estado de la discusión y de esta manera establecer las oportunidades para aportar a la literatura.
+
+## Éxito
+
+Las investigaciones de Howell, Niessner y Yermack (2019), Cerchiello y Toma (2018), Campino, Brochado y Rosa (2022) y Myalo y Glukhov (2019) se enfocaron en analizar las correlaciones significativas en las ICO exitosas por medio de mayoritariamente modelos econométricos. Sin embargo, la definición de éxito varía entre autores.
+
+Unos se centran en el éxito de los desarrolladores o emprendedores de las criptomonedas: recaudo, listamiento de la moneda en plataforma de intercambio y la misma supervivencia del proyecto; Y otros se enfocan tan solo en el recaudo o en el resultado de la misma ICO, y no entran en detalles en el posterior comportamiento de la criptomoneda.
+
+Por ejemplo, Howell, Niessner y Yermack (2019) estudiaron cuáles características de los emisores y de las ICO son determinantes para predecir el éxito, lo cual miden con base a resultados reales (la adopción y o fracaso del proyecto) y resultados financieros (liquidez y volumen de de negociación para las criptomonedas listadas en plataformas de intercambio).
+
+Después de ejecutar modelos OLS, 2SLS y Logit con una muestra de más de 1500 ICO encontraron que la utilidad (tener aplicaciones para un servicio o un producto futuro) y la experiencia en computación y en emprendimiento de los desarrolladores tienen una relación positiva y significativa con la adopción de la criptomoneda. Por su parte, tener un Whitepaper, dar incentivos (reservar parte de las criptomonedas para compensar a los futuros desarrolladores o contribuyentes externos a la red), y haber recibido inversión de capital de riesgo (Venture Capital) previo a la emisión tienen una relación negativa y significativa (de más del 5%) con el fracaso del proyecto (que haya señales de que el proyecto quedó inactivo). 
+
+Asimismo, hay relaciones positivas y significativas entre la probabilidad de que la criptomoneda sea listada en una plataforma de intercambio y los incentivos, la inversión interna de los desarrolladores del proyecto (un indicador de compromiso) y tener un presupuesto sobre el uso de los recursos. 
+
+Finalmente, Howell, Niessner y Yermack (2019) también encontraron que hay relación positiva entre los resultados de las ICO y variables relacionadas con la divulgación y transparencia: promocionar en redes sociales como Twitter y Telegram, y publicar el código fuente (del Blockchain) en Github. 
+
+Asimismo, Cerchiello y Toma (2018) adoptaron un enfoque similar, pero además de calcular la probabilidad de éxito (que siga existiendo) y fracaso también incluyeron la probabilidad de que la ICO sea una estafa. Su set de características incluye varias de las variables de Howell, Niessner y Yermack (2019). 
+
+Tras ejecutar un Logit encontraron que el tamaño del equipo, el número de asesores, tener un White Paper y contar con un chat de Telegram tiene una relación positiva y significativa con el éxito de las ICO. También encontraron que tener un sitio web y una cuenta de Twitter reduce las posibilidades de que la ICO sea una estafa. 
+
+Por su parte, Campino, Brochado y Rosa (2022) analizaron los determinantes del éxito de 428 ICO, medido con base al capital que logra levantar cada criptomoneda. Confirmaron la importancia de un White Paper bien estructurado e informativo, la valuación del proyecto, del papel de las redes sociales (número de seguidores en Twitter), así como la relevancia de las características del capital humano del equipo.
+
+Myalo y Glukhov (2019) también definieron el éxito de una ICO como la cantidad de dinero recaudado durante la ICO. Después de correr regresiones OLS encontraron que la volatilidad de las principales criptomonedas tiene un impacto significativo en el éxito; siendo las limitaciones de la plataforma para Smart Contacts (ERC-20) y la volatilidad de Ethereum las variables más importantes.
+
+De esta manera, se encuentra que en la literatura relacionada las técnicas econométricas clásicas demuestran ser capaces de encontrar relaciones significativas entre las diferentes definiciones de éxito y las respectivas variables independientes de los modelos. Además, se destaca que hay un importante set de características de las ICO, como tener un White Paper, que demuestran transversalmente importantes en varias publicaciones.
+
+Sin embargo, las variables que se utilizan son en su mayoría características propias o internas de cada proyecto de ICO, lo que deja de lado el efecto de los factores externos. Por esto, esta investigación considera que hay oportunidades para aportar en la literatura al incorporar variables que, por ejemplo, reflejen el apetito por estos activos o que indiquen el estado del mercado durante cada emisión.
+
+## Rentabilidad
+
+Por medio de modelos econométricos Montaz (2021) y Fahlenbrach y Frattaroli (2021) realizaron aportes sobre el comportamiento y determinantes de la rentabilidad de corto plazo de las ICO, pero sus resultados no son concluyentes para analizar los rendimientos de periodos más extensos.
+
+Por ejemplo, Momtaz (2021) investigó la formación de precios y el comportamiento de 1.403 ICO (ocurridas entre 2013 y 2018) en un periodo de tiempo de 3 años, aplicando una metodología que permitía ver los efectos promedios y medianos sobre el rendimiento de corto plazo y largo plazo.
+
+En el análisis de rendimiento de corto plazo, Momtaz (2021) encontró que el 40% de las ICO destruyen valor en el primer día de negociación, y la cifra asciende al 65% después del primer mes. No obstante, la investigación también concluye que el resultado del primer día no es un buen predictor del desempeño a largo plazo. 
+
+Para los resultados de los inversionistas que compraron y mantuvieron su posición en el largo plazo (tres años), el resultado varía dependiendo de la variable estadística con la que se mida. Mientras que el rendimiento promedio es de hasta el 1.600% luego de tres años, el rendimiento mediano (calculando la mediana) es del -3.700%. La rentabilidad opuesta se aprecia en prácticamente todo el periodo de tiempo, solo en la primera semana hay un dato positivo tanto en el rendimiento promedio como el mediano. 
+
+Montaz (2021) explica que la diferencia entre el promedio y la mediana sugiere la presencia de una importante asimetría positiva en los datos, es decir que la cola de la distribución se alarga a la derecha. Por esto, el autor advierte que los datos se deben leer con cuidado contemplando tanto el promedio como la mediana. Pero tras esta aclaración, el autor destaca en sus conclusiones que la mediana de las ICO destruye el 30% de su valor en un periodo de uno a 24 meses. 
+
+Por su parte, Fahlenbrach y Frattaroli (2021) realizaron un análisis con 306 ICO. Encontraron características dominantes de los inversionistas: la mayoría destinan pequeñas cantidades de dinero (retailers) motivados por las perspectivas de retornos financieros, y con tendencias a vender en el corto plazo. 
+
+También corrieron una serie de modelos econométricos para encontrar los determinantes de la rentabilidad en el tiempo. Se encontró que el rendimiento promedio es del 105% a nueve meses (270 días) después de la ICO, siendo el precio del Ether el principal determinante de los resultados. 
+
+Sin embargo, Fahlenbrach y Frattaroli (2021) también reportan asimetría positiva en los datos de rentabilidad. Y encontraron que la mediana del retorno absoluto es negativa después de 270 días. Lo que implica que una minoría de ICO está impulsando los rendimientos promedio positivos. Para los autores el resultado enfatiza las características de lotería de las ICO.
+
+> Debido a que la tecnología blockchain es un desarrollo reciente que no ha producido muchas aplicaciones económicamente viables, parece imposible afirmar con certeza si los rendimientos que encontramos están justificados, o si los tokens ICO están experimentando actualmente un burbuja especulativa que puede desinflarse en el futuro (Fahlenbrach y Frattaroli, 2021). 
+
+Estos resultados no concluyentes representan una oportunidad para aportar a la literatura al ampliar el entendimiento de la rentabilidad de largo plazo de las ICO, por ejemplo, por medio de técnicas, metodologías o variables que no se hayan explotado en la literatura relacionada.
+
+Por ejemplo, esta investigación propone usar técnicas de Aprendizaje de Máquinas que tiene un amplio portafolio de algoritmos no paramétricos que pueden dar nueva información sobre la rentabilidad de largo plazo y así alimentar la discusión no concluyente. Además, se pueden volver binarios los datos de rentabilidad para evitar el problema de asimetría positiva. Si bien es posible que surjan nuevos problemas como el desbalance de clase, se pueden sortear por medio de técnicas como el F-Score que han demostrado ser útiles para este tipo de problemas.
+
+\newpage
+
+# Modelo
+
+Para estudiar la rentabilidad de largo plazo de las ICO se considera pertinente encontrar una técnica que tenga dos características: un componente predictivo, permitiendo clasificar estas inversiones entre Rentables y No Rentables, para así tener una metodología con un suficiente grado de certeza o entendimiento sobre estos activos para luego aplicar diferentes técnicas de análisis; y que de información sobre las variables más importantes detrás de esta clasificación para obtener resultados intuitivos y de fácil interpretación que aporten a la literatura.
+
+## Definiciones importantes
+
+### Largo plazo
+
+Se define como periodos mayores a tres años. Este es el mismo periodo de tiempo de Momtaz (2021). Pero también es el periodo mínimo de cotización de todas las monedas y tokens que se utilizan durante esta investigación. Se usa una base de datos de 357 ICO que se emitieron entre el 21 de mayo de 2014 y el 2 de febrero de 2018.
+
+### Punto de corte
+
+Para estudiar la rentabilidad de las ICO se requiere establecer un punto de corte en el que se evaluará el desempeño de todas las ICO. En este caso es el 6 de septiembre de 2021[^11]. Considerando los diferentes tiempos de emisión, y que hay un único punto de corte para todas, el periodo de estudio de las monedas y tokens varía entre 37 a 87 meses.
+
+[^11]: Fecha en la que se minaron la mayoría de datos de la investigación por medio de Web Scraping.
+
+### Rentabilidad
+
+Para establecer si una ICO es rentable en el largo plazo se pueden considerar varias alternativas. Por ejemplo, se pueden usar criterios frecuentes en el campo financiero como: medir su rendimiento relativo a las tasas de crecimiento del índice Standard & Poor's 500 (S&P 500) de la bolsa de Nueva York (NYSE), o frente al promedio de los principales *hedge funds* de Estados Unidos.
+
+Sin embargo, dada la naturaleza de las monedas electrónicas, y su relativo poco tiempo de existencia, no es claro que se puedan usar métricas de los mercados tradicionales. De hecho, en la literatura relacionada el criterio de rentabilidad es tan solo la variación porcentual frente el precio inicial y punto de corte.
+
+De esta manera, para esta investigación se considera que se debe usar el criterio más básico de rentabilidad de largo plazo: que el recaudo logrado en la emisión no pierda valor en el tiempo. El cual está alineado con las expectativas declaradas de los inversionistas cripto (según Binance Research 2021).
+
+Para esto la Capitalización de Mercado (Market Cap) de cada moneda, registrado el 6 de septiembre de 2021, servirá como medida de comparación de si los recursos obtenidos durante la respectiva ICO se valorizaron o perdieron valor en el tiempo.
+
+Asimismo, todos los datos de rentabilidad de las 357 emisiones de criptomonedas serán ajustados por la inflación que acumulan desde su respectiva emisión (2014-2018) hasta el punto de corte (2021). Es decir, dado que esta investigación tomó datos de ICO que se dieron entre mayo de 2014 y julio de 2018, el ajuste por inflación es diferente en cada caso (ICO). Y debido que las emisiones están denominadas en dólares, se usará la inflación de Estados Unidos en los cálculos (ver **Cuadro 1**).
+
+De esta manera, se define una ICO Rentable en el largo plazo si la rentabilidad ajustada por inflación es mayor que cero. $$ICO_i=~Rentable~si:\frac{MarketCap_i-RecaudoICO_i}{RecaudoICO_i}-\sum Inflación_i>0$$
+
+| Año de referencia | Inflación acumulada |
+|-------------------|---------------------|
+| 2014              | 14,46%              |
+| 2015              | 14,33%              |
+| 2016              | 12,90%              |
+| 2017              | 10,55%              |
+| 2018              | 9,85%               |
+
+: Inflación acumulada en Estados Unidos entre el año de referencia y el año de corte (2021).
+
+## Justificación metodología híbrida
+
+Esta investigación propone ampliar el entendimiento de la rentabilidad de largo plazo de las ICO por medio de una metodología híbrida: en primer lugar, se implementarán varios algoritmos de Aprendizaje de Máquinas (MA) para incluir una nueva aproximación frente a lo que existe dentro de la literatura relacionada; Además, se incluirán modelos económetricos que servirán como un análisis complementario y como pruebas de robustez de los resultados. Con esto, se busca aprovechar las virtudes y matizar las debilidades de cada una de estas metodologías para así obtener resultados más amplios y precisos.
+
+Por ejemplo, dentro del espectro de posibilidades, los algoritmos de Aprendizaje de Maquinas tienen una serie de atributos que pueden resultar útiles para los propósitos de esta investigación, y pueden ampliar el análisis frente a los modelos econométricos de la literatura relacionada.
+
+En primer lugar, debido a que las ICO y las criptomonedas son relativamente nuevas, y sobre los que hay todavía un sustancial desconocimiento, por ejemplo, respecto a su rentabilidad, es útil incorporar modelos que no establezcan una relación paramétrica entre el la variable dependiente y las independientes. Y según Gareth et al ( 2021) si hay una alta relación no lineal y compleja entre las características, técnicas como Árboles de Decisión (de Aprendizaje de Máquinas) pueden superar los enfoques clásicos.
+
+En efecto, en Aprendizaje de Máquinas hay un amplio portafolio de modelos no paramétricos, como Árboles de Decisión o Bosque Aleatorio (Random Forest), que no hacen supuestos sobre la distribución de los datos. De hecho, esta última característica también es útil para estructuras de datos complejas, como las de las ICO: Montaz (2021) y Fahlenbrach y Frattaroli (2021) demostraron la asimetría positiva de los datos de rentabilidad de las ICO.
+
+Tras obtener los primeros resultados por medio de la aproximación de Aprendizaje de Máquinas se realizará una análisis complementario y de robustez por medio de técnicas econométricas. De hecho, la literatura ha encontrado que tiene sentido manejar este orden en las metodologías.
+
+> El rendimiento predictivo de los modelos Aprendizaje de Máquinas son valiosos en la medida en que permiten la identificación de errores de especificación en modelos econométricos. De la misma manera que las técnicas no paramétricas proporcionan un punto de referencia para evaluar la relevancia de un modelo paramétrico, las herramientas de Aprendizaje de Máquinas ayudan a mejorar un modelo econométrico detectando un efecto no lineal o un efecto cruzado pasado por alto (Charpentier et al., 2018).
+
+El enfoque híbrido también es importante para esta investigación ya que los modelos econométricos matizan las debilidades de Aprendizaje de Máquinas. Por ejemplo, estas técnicas (econometría) tienen la ventaja de arrojar resultados intuitivos sobre la relación entre la variable dependiente y las independientes. En cambio, los algoritmos de Aprendizaje de Máquinas requieren técnicas y esfuerzos considerables para apreciar tendencias y correlaciones, sobre todo cuando se tratan de modelos *Black Box*[^12] como Bosque Aleatorio.
+
+[^12]: Modelos que son de difícil interpretación. Tan solo se obtiene el resultado, como una clasificación, pero no se tiene claro cual fue el proceso detrás.
+
+Por otro, lado la literatura ha encontrado que tanto el aprendizaje de máquinas como los modelos econométricos tienen desempeños predictivos diferentes, sobre todo dependiendo del horizonte de tiempo.
+
+> Los resultados ilustran la superioridad de métodos de Aprendizaje de Máquinas para detectar irregularidades, patrones o "ruidos" debido a la heterogeneidad de los datos para predicción a corto plazo; y demuestran la capacidad de métodos econométricos más estándar para identificar tendencias regulares que importan más en la predicción a largo plazo (Yan & Tian, 2018).
+
+Para esta investigación, los ICO de la base pueden llegar a tener periodos entre 37 a 87 meses desde su emisión hasta el punto de corte seleccionado. De manera, que todos los datos tienen al menos tres años de cotización. Si bien autores como Momtaz (2021) consideran que este es un periodo de largo plazo, no se puede descartar que en este horizonte de tiempo también surjan patrones o "ruidos" equivalentes a los de corto plazo. Sobre todo, por la alta volatilidad por la que se destacan estos activos. Lo que hace sentido usar tanto Aprendizaje de Máquinas como modelos econométricos, según los resultados de Yan & Tian (2018).
+
+De esta manera, se considera que bajo una metodología híbrida se tendrá las mayores oportunidades para cumplir el objetivo de ampliar el entendimiento sobre la rentabilidad de largo plazo de las ICO.
+
+## Algoritmos Aprendizaje de Máquinas
+
+Dentro de su metodología híbrida, la investigación propone implementar algoritmos de Aprendizaje de Máquinas que son nuevos a la luz de la literatura relacionada. Precisamente por su novedad, se considera pertinente hacer una explicación en detalle las técnicas puntuales que se usarán para analizar la rentabilidad de largo plazo de las ICO.
+
+En primer lugar, se implementará el algoritmo **Árbol de decisión,** que es una técnica que entra en la categoría de entrenamiento supervisado del Aprendizaje de Máquinas. Es decir, construye un modelo de clasificación (predicción) con base a una muestra de entrenamiento en donde se pueden observar relaciones entre los *inputs* (variables independientes) y el *outcome* (variable dependiente). 
+
+Tal como su nombre lo indica, en este algoritmo se construye un Árbol de Decisión por medio de "partición recursiva", lo que dentro de la jerga de Aprendizaje de Máquinas se conoce como "dividir y conquistar". 
+
+> Comenzando en el nodo raíz, que representa todo el conjunto de datos, el algoritmo elige una característica que es la más predictiva para la clasificación objetivo. Las observaciones son divididas en grupos de distintos valores de esta característica; esta decisión forma el primer conjunto de ramas de árboles. El algoritmo continúa dividiendo y conquistando los nodos, eligiendo la mejor característica cada vez hasta que se cumpla el criterio de finalización (Lantz).
+
+El valor predictivo al que hace referencia Lantz son las variables que logran la mayor ganancia de información. Lo cual se mide con base a los cambios en el índice de Entropía (también se suele usar el índice Gini), que es un indicador del grado de pureza en cada partición. A mayor pureza, mayor concentración de una sola clase (del outcome) dentro del subconjunto (ver **Figura 1**).
+
+$$Entropía (S)= \sum_{i=1}^{c}-p_{i}log_{2}(p_i)$$ 
+
+$$
+GananciaInformación(F)= Entropia(S_2)- Entropia(S_1)
+$$
+
+Si la partición aumenta el grado de pureza, también incrementa el poder predictivo. Entonces, se trata de una técnica que básicamente divide el vector de outcome con base a las características más importantes del modelo. El objetivo es tener una segmentación tan efectiva, que se pueda saber (o tener un buen grado de certeza) la clase de una observación con tan solo saber en qué subconjunto se encuentra (ver **Figura 1**). 
+
+```{=latex}
+\begin{figure}[t]
+```
+```{r Ilustracion, echo=FALSE, fig.align='center', fig.pos="H"}
+knitr::include_graphics("Diagrama Partición.PNG")
+```
+
+```{=latex}
+\caption{Ilustración del particionamiento de la información\label{fig:Ilustracion}}
+\textit{Nota:} Algunos algoritmos como Árbol de Decisión particionan la información con base a las características que generan la mayor ganancia de información (A y B en este ejemplo). El objetivo es tener una segmentación tan efectiva, que se pueda saber (o tener un buen grado de certeza) la clase de una observación (circulo, triángulo o rombo) con tan solo saber en qué subconjunto se encuentra.  
+\end{figure}
+```
+Árbol de Decisión es un algoritmo con el que se puede construir un modelo que clasifique las ICO entre No Rentables y Rentables, y asimismo tener un criterio objetivo (índice de entropia) para identificar las variables más importantes en esta predicción. Sin embargo, Lantz (2015) advierte que es un modelo que tiene como desventajas que es sesgado en cada partición y tiene un fácil riesgo sobreajuste (overfitting) o subajuste (underfitting). 
+
+Por esto, para esta investigación es también conveniente aplicar el algoritmo de **Bosque Aleatorio** o *Random Forest*. Es en efecto una evolución del algoritmo de Árboles de Decisión, pues es un modelo en el que se construyen diferentes árboles con muestras aleatorias (bootstrapping con repetición) y también utilizan diferentes conjuntos de características (aleatorias). Debido a esto, se reduce la correlación entre árboles, lo que permite obtener resultados más robustos y menos propensos al sobreajuste (Lantz, 2015).
+
+Bosque Aleatorio entra en la categoría de *Black Box*, es decir, es un algoritmo de difícil de interpretación. A diferencia de Árbol de Decisión, no se puede dibujar un diagrama de flujo para entender cómo fue el proceso que realizó el algoritmo y así tener una intuición sobre qué hay detrás de los resultados. 
+
+Sin embargo, dado que Bosque Aleatorio es uno de los algoritmos más famosos y utilizados dentro de la ciencia de datos, en los últimos años han venido surgiendo diferentes técnicas para solucionar el problema de interpretación. Incluso ya hay metodologías que dan medidas sobre el peso y la importancia de las variables del modelo.  
+
+Por ejemplo, *"Mean Decrease Gini"* es una técnica que busca medir el nivel de impureza en el nodo final. Y entre menos diversidad de clases, más exitoso será el modelo. También está el *"Mean Decrease Accuracy"* que mide cómo cae la exactitud del modelo al quitar una determinada variable. 
+
+Asimismo, se puede emplear *"Partial Dependent Plots":* una técnica que permite analizar gráficamente qué tanto depende el outcome de interés respecto a una variable del set de inputs. Esta metodología se diseñó precisamente para apoyar el análisis de modelos *Black Box.* Y el análisis se puede reforzar con *"Shap Values",* una metodología rescatada de la teoría de juegos para evaluar la contribución de cada variable al modelo en general.
+
+## Variables del modelo
+
+| Outcome      | Inputs Literatura Relacionada | Inputs Propuestos          |
+|--------------|-------------------------------|----------------------------|
+| Rentabilidad | Página Web                    | ICO por mes                |
+|              | White Paper                   | VIX                        |
+|              | Código Público                | Var % VIX                  |
+|              | Precio Bitcóin                | Tipo de Oferta             |
+|              | Var % Bitcóin                 | BG "ICO"                   |
+|              | Volumen Bitcóin               | BG "ICO Crypto"            |
+|              |                               | BG "Cryptocurrency"        |
+|              |                               | BG "Initial Coin Offering" |
+|              |                               | BG"Bitcóin"                |
+| Obs: 357     |                               | BG "Ethereum"              |
+
+: Variables del modelo
+
+### Outcome
+
+Para los modelos de Aprendizaje de Máquinas es necesario establecer el outcome de interés, o variable dependiente que se intentará predecir o clasificar. En este caso será la rentabilidad, la cual será una variable dicótoma: ICO NO Rentable y ICO Rentable (en el largo plazo).
+
+No se usarán datos continuos en el outcome ya que la base de datos de esta investigación (que se explicarán en detalle en la siguiente sección) presentan problemas de asimetría positiva en la variable de rentabilidad (**Figura 2**). El mismo problema que produjo resultados no concluyentes en las investigaciones de Montaz (2021) y Fahlenbrach y Frattaroli (2021).
+
+```{=latex}
+\begin{figure}[t]
+```
+```{r Histo, echo=FALSE, fig.pos="H"}
+#Bases
+renta=read.csv2("renta.csv", sep = ";", stringsAsFactors = TRUE, header = TRUE, dec = ",", check.names = FALSE)
+
+hist(renta$Rentabilidad, breaks = 200, xlim = c(-100,10000), main = "Histograma de la rentabilidad de las ICO de la base", ylab = "Frecuencia", xlab="Rentabilidad (%)")
+```
+
+```{=latex}
+\caption{Histograma de la rentabilidad de las ICO\label{fig:Histo}}
+\textit{Nota:} El gráfico muestra el histograma de la rentabilidad en términos porcentuales de las 357 ICO de la base de datos de la investigación. El resultado confirma que en datos continuos hay problemas de asimetría positiva. Por fines estéticos, y de visualización, el histograma está truncado en 10.000, pero hay ICO que tienen rentabilidades mayores como es el caso de Ethereum.  
+\end{figure}
+```
+Por esto, se prefiere manejar el outcome como variable binaria para evitar el efecto de la asimetría positiva. Aunque la categorización de los datos en dos clases provocó un problema de desbalance de clase, en donde hay mayor frecuencia de ICO No Rentables (61%), este efecto se puedo controlar por medio de técnicas como el F-Score. Sin embargo, esta aproximación dicótoma también requiere consideraciones.
+
+Por ejemplo, para esta investigación es más importante reducir las pérdidas que generar ganancias para los inversionistas tempranos. Entonces, para los modelos de clasificación de Aprendizaje de Máquinas se usará como **clase positiva** a las **ICO No Rentables** en el largo plazo. Esto también implica que esta clase (ICO No Rentable) tomará el valor de 1 en las metodologías econométricas (las ICO Rentables toman el valor de 0). Sin embargo, cabe aclarar que este enfoque no impide el análisis de las ICO Rentables.
+
+Usando la definición de rentabilidad expuesta anteriormente, el vector outcome para los algoritmos de Aprendizaje de Máquinas se puede establecer de la siguiente manera:
+
+  
+
+$$ICO_{i}=\left\lbrace\begin{array}{c} NO~Rentable:~si~\frac{Market~Cap_{i}-Recaudo_{i}}{Recaudo_{i}}-\sum Inflación_{i}<0\\ Rentable:~en~caso~contrario \end{array}\right.
+$$
+
+#### Discusión rentabilidad relativa
+
+El criterio anteriormente mencionado hace referencia a la rentabilidad real pero absoluta de las ICO. Es decir, se trata del resultado de comparar los precios internos de un mismo activo en un horizonte de tiempo. Por esto, una crítica valida es que esta metodología no incorpora el costo de oportunidad de invertir en activos de otros mercados. Se trata de un dilema real y frecuente para cualquier inversionista, por lo que es también valido considerar una rentabilidad relativa a la hora de valorar una emisión de criptomonedas.
+
+Una opción para calcular la rentabilidad relativa es comparar la rentabilidad real de cada ICO frente a la rentabilidad real que obtuvo el Nasdaq Composite[^13] en el mismo horizonte de tiempo. Se elige el Nasdaq porque en esta bolsa de valores cotizan acciones de base tecnológica, por lo que se trataría de un sustituto razonable para los inversionistas de criptomonedas.
+
+[^13]: El Nasdaq Composite es el principal índice del Nasdaq, la bolsa de valores de compañías tecnológicas de Estados Unidos.
+
+Se trata de una simple resta entre ambas rentabilidades: si el resultado es mayor a cero significa que la respectiva ICO fue rentable en términos relativos frente a los activos que cotizan en el Nasdaq. De lo contrario no es rentable. El criterio se puede apreciar de la siguiente manera:
+
+$$ICO_i=~Rentable~si:RentabilidadRealICO_{it}-RentabilidadRealNasdaq_{jt}>0$$ Si bien esta nueva metodología para calcular la rentabilidad tiene sentido teórico y práctico, no tiene grandes cambios en la construcción del vector del outcome. Mientras que con la rentabilidad absoluta se obtienen 139 ICO Rentables, con la rentabilidad relativa hay 138 ICO Rentables. La poca variación se puede deber a la asimetría positiva (**Figura 2**): la mayoría de emisiones son No Rentables (en ambas metodologías), y las que son rentables presentan grandes retornos (de doble dígito en casi todos los casos)[^14]. Entonces, se trata de un cambio marginal que produce indiferencia entre una y otra metodología.
+
+[^14]: Incluso hay algunas ICO que tienen retornos de más de 10.000%.
+
+Al final, se optará por usar la rentabilidad absoluta y no relativa, principalmente para evitar agudizar el problema de desbalance de clase, pues hay mayor proporción de ICO No Rentables que Rentables.
+
+### Inputs
+
+Dentro del modelo también se deben declarar los inputs, o variables independientes, con los que se correrá el modelo de clasificación de ICO. Estas son también las variables sobre las cuáles se calcularán una serie de medidas e indicadores para determinar cuáles son las más importantes para la clasificación. 
+
+**Inputs literatura relacionada**
+
+El primer set de inputs (X) son las variables que demostraron ser relevantes dentro de la literatura relacionada. Algunas son también características de cada ICO, propiedades internas y que varían en cada emisión. Otras son variables asociadas al comportamiento del Bitcóin, la primera y principal criptomoneda del mundo.
+
+-   Página: variable binaria que determina si el proyecto (ICO) tiene o no una página web. Si bien parece un elemento trivial, dentro de la comunidad cripto es importante porque permite conocer en un solo sitio detalles sobre la plataforma y de sus desarrolladores. Además, Cerchiello y Toma (2018) encontraron que tener una página web reduce las probabilidades de que la ICO sea una estafa.
+
+-   White Paper: variable binaria que determina si el proyecto (ICO) tiene o no Whitepaper. Se trata de un documento que explica en detalle el proyecto ante los inversionistas. Es particularmente importante para las criptomonedas porque revela detalles técnicos sobre la propuesta de desarrollo tecnológico. Ademas, Howell, Niessner y Yermack (2019) y Campino, Brochado y Rosa (2022) encontraron una relación positiva entre tener un White Paper y el éxito de la criptomoneda.
+
+-   Código: variable binaria que determina si el proyecto (ICO) publicó, o no, el código fuente de la criptomoneda en Github, una red social para desarrolladores en donde se pueden ver y publicar repositorios . Se trata de una práctica de transparencia para que los usuarios e inversionistas puedan ver el código que soporta el proyecto. Howell, Niessner y Yermack (2019) encontraron que esta práctica es importante para la adopción de la criptomoneda (una de sus medidas de éxito).
+
+-   Precio, variación porcentual y volumen del bitcóin: son tres variables (continuas) que miden el comportamiento de la primera y principal criptomoneda del mundo. En la literatura relacionada, como en Myalo y Glukhov (2019), se encontró que el comportamiento de las mayores monedas eléctronicas tienen incidencia en el éxito y recaudo las ICO. Por lo que se considera pertinente incorporar variables relacionadas con el bitcóin[^15].
+
+[^15]: El comportamiento del Ether fue particularmente significativa en los resultados de Myalo y Glukhov (2019), pero la cotización de esta criptomoneda no se encuentra en todo el periodo de las ICO de esta investigación. Por lo que no se pudo incorporar como inputs.
+
+**Inputs propuestos**
+
+El otro set de inputs (X+) son variables que esta investigación propone medir su impacto y efectividad sobre el outcome de interés (Rentabilidad de largo plazo), y así ampliar el entendimiento sobre estas inversiones. Algunas son variables del mercado cripto, otras sirven para medir la volatilidad en la coyuntura de cada ICO, y también hay algunas intentan capturar el efecto del interés que despiertan las ICO dentro de los inversionistas.
+
+-   Número de ICO: es una variable que detalla cuántas emisiones de criptomonedas se dieron en el mismo mes de la respectiva ICO (variable continua). Es básicamente un indicador que revela cómo se comporta la oferta de ICO, y qué tan dinámico se encuentra el mercado.
+
+-   Nivel y variación del *VIX Volatility Index:* variables (continuas) que miden la volatilidad financiera en la semana previa a la respectiva ICO. Dentro de la industria de criptomonedas ya existe un indicador que mide este fenómeno: Crypto Fear & Greed Index. Pero es una medida que nació en 2018, por lo que no cubre todo el periodo de tiempo de los datos de esta investigación. Por esto, se optó por usar al VIX por ser usar el principal indicador mundial de la volatilidad del mercado financiero. Esta variable es importante debido a la naturaleza especuladora de las criptomonedas, y resulta valioso medir su impacto en la rentabilidad de largo plazo.
+
+-   Tipo de Oferta: variable binaria que determina si el proyecto (ICO) emitirá una criptomoneda con una oferta finita o infinita. Algunas monedas como el bitcóin nacieron desde el inicio con una oferta limitada, en este caso 21 millones de BTC, que son liberadas gradualmente según una serie de reglas y algoritmos predefinidos. En otros casos, como en Ethereum se maneja una oferta ilimitada, es decir, no hay un límite de cuántos Ether pueden haber en circulación.
+
+-   Búsquedas ICO: búsquedas en Google de las seis principales palabras o conceptos relacionados con el término "ICO". Se considera importante incluir datos que reflejan el interés de los usuarios en las emisiones de criptomonedas, pues pueden servir como una próxy de la demanda por estos activos. Google Trends puede resultar útil para este objetivo, pues se trata de una herramienta que mide las búsquedas (en Google) de los usuarios sobre ciertos términos. De hecho, esta plataforma tiene una función que permite extraer los términos de búsqueda más importantes relacionados a una palabra (en este caso "ICO"). Por esto, se usaran como variables (continuas) las búsquedas de los siguientes téminos: "ICO", "ICO Crypto", "Cryptocurrency", "Initial Coin Offering", "Bitcoin" y "Ethereum". 
+
+De esta manera, el set de inputs se pueden dividir entre aquellas que muestran ser relevantes en la literatura relacionada, y las nuevas variables propuestas.
+
+$$Inputs=
+\left\lbrace\begin{array}{c} Literatura~Relacionada:~Características+Vars~Bitcóin\\ Propuestas:Mercado+Volatilidad+Interés~Inversionistas\end{array}\right.$$
+
+\newpage
+
+### Datos 
+
+El objetivo de la investigación requiere una base de datos que permita construir el vector outcome de rentabilidad de las ICO, y los 16 vectores de inputs. Para esto fue necesario extraer, cruzar y compilar datos de los principales agregadores de información de criptomonedas, y de portales como Google Trends y páginas de información financiera (como Investing y Nasdaq). 
+
+```{=latex}
+% Please add the following required packages to your document preamble:
+% \usepackage{booktabs}
+\begin{table}[]
+\centering
+\begin{tabular}{@{}lllllll@{}}
+\toprule
+\multicolumn{7}{c}{Estadísticas Descriptivas}                                                             \\ \midrule
+Nombre de la Variable    &                & Obs & Promedio & Mediana  & Desv     & Asimetria \\
+Rentabilidad             & NO Rentable    & 218 & NA       & NA       & NA       & NA        \\
+                         & Rentable       & 139 & NA       & NA       & NA       & NA        \\
+                         & Total          & 357 & NA       & NA       & NA       & NA        \\
+Página Web               & NO Página      & 32  & NA       & NA       & NA       & NA        \\
+                         & Página         & 325 & NA       & NA       & NA       & NA        \\
+                         & Total          & 357 & NA       & NA       & NA       & NA        \\
+White Paper              & NO White Paper & 83  & NA       & NA       & NA       & NA        \\
+                         & White Paper    & 274 & NA       & NA       & NA       & NA        \\
+                         & Total          & 357 & NA       & NA       & NA       & NA        \\
+Código                   & Código Cerrado & 103 & NA       & NA       & NA       & NA        \\
+                         & Código Público & 254 & NA       & NA       & NA       & NA        \\
+                         & Total          & 357 & NA       & NA       & NA       & NA        \\
+Tipo de Oferta           & Infinita       & 232 & NA       & NA       & NA       & NA        \\
+                         & Finita         & 125 & NA       & NA       & NA       & NA        \\
+                         & Total          & 357 & NA       & NA       & NA       & NA        \\
+ICO por mes              &                & 357 & 22,78    & 28,00    & 10,136   & -0,645    \\
+VIX                      &                & 357 & 13,175   & 11,43    & 4,213    & 1,637     \\
+Variación VIX            &                & 357 & 0,021    & -0,015   & 0,198    & 1,353     \\
+Precio Bitcóin           &                & 357 & 7.523    & 7.646,60 & 4.349,94 & 0,365     \\
+Variación Bitcóin        &                & 357 & 0,031    & 0,017    & 0,161    & 0,373     \\
+Volúmen Bitcóin          &                & 357 & 1,24e+12 & 4,36e+11 & 2,47e+12 & 2,676     \\
+BG ICO                   &                & 357 & 32,476   & 25,00    & 20,695   & 1,446     \\
+BG ICO Crypto            &                & 357 & 13,669   & 9,00     & 12,613   & 1,789     \\
+BG Cryptocurrency        &                & 357 & 27,168   & 16,00    & 27,796   & 1,519     \\
+BG Initial Coin Offering &                & 357 & 5,249    & 6,00     & 2,844    & -0,042    \\
+BG Bitcoin               &                & 357 & 24,025   & 18,00    & 21,018   & 1,789     \\
+BG Ethereum              &                & 357 & 31,476   & 24,00    & 25,148   & 1,129     \\ \bottomrule
+\end{tabular}
+
+\caption{Resumen de la base de datos de ICO \label{fig:Tree_vap_imp}}
+\begin{tablenotes}
+      \small
+       \item Directorio:
+      \item *Rentabilidad: Variable binaria sobre la Rentabilidad de largo plazo de cada ICO; Es No Rentable si la rentabilidad ajustada por inflación es menor que cero [(Market Cap-Recaudo/Recaudo)-inflación acumulada<0]; En caso contario es Rentable. 
+      \item *Página Web: Variable binaria que indica si la ICO tiene, o no, un White Paper que detalla el proyecto. 
+      \item *White Paper: Variable binaria que indica si la ICO tiene, o no, una página web.
+      \item *Tipo de Oferta: Variable binaria que indica si la ICO tiene una oferta finita o infinita de criptomonedas. 
+      \item *ICO por mes: El número de ICO durante el mes de cada emisión de la respectiva criptomoneda. 
+      \item *VIX: Nivel del Índice de Volatilidad VIX durante la semana anterior de la respectiva ICO.
+      \item *Variación VIX: Variación porcentual del Índice de Volatilidad VIX durante la semana anterior de la respectiva ICO.
+       \item *Precio Bitcóin: Precio del Bitcóin durante la semana anterior de la respectiva ICO.
+       \item *Variación Bitcóin: Variación porcentual del precio del Bitcóin durante la semana anterior de la respectiva ICO.
+       \item *Volúmen Bitcóin: Volúmen de negociación del Bitcóin durante la semana anterior de la respectiva ICO.
+       \item *BG ICO: Búsqueda en Google del término "ICO" durante la semana anterior de la respectiva ICO. 
+       \item *BG ICO Crypto: Búsqueda en Google del término "ICO Crypto" durante la semana anterior de la respectiva ICO.
+       \item *BG Cryptocurrency: Búsqueda en Google del término "Cryptocurrency" durante la semana anterior de la respectiva ICO.
+       \item *BG Initial Coin Offering: Búsqueda en Google del término "Initial Coin Offering" durante la semana anterior de la respectiva ICO.
+       \item *BG Bitcoin: Búsqueda en Google del término "Bitcoin" durante la semana anterior de la respectiva ICO.
+       \item *BG Ethereum: Búsqueda en Google del término "Ethereum" durante la semana anterior de la respectiva ICO.
+ 
+ 
+
+    \end{tablenotes}
+\end{table}
+```
+Debido al relativo poco tiempo de existencia de las criptomonedas, es un reto conseguir información centralizada sobre ICO que tengan un grado suficiente de credibilidad y certeza. Por esto, para esta investigación se extrajeron los datos de algunos de los portales más consultados y respetados de la comunidad cripto.
+
+Primero, para obtener información sobre las ICO y su respectivo recaudo se usó la base de datos de Coindesk[^16], que tiene 860 registros de emisiones realizadas entre febrero de 2014 y agosto de 2018. Existen otros portales como CoinMaketCap y Coingecko que también tienen información sobre ICO, pero tienen compilaciones más recientes (de 2018 en adelante). Entonces, la ventaja de CoinDesk es que es un portal respetado y da información de los periodos más antiguos de emisión, incluyendo el pico de ICO entre el 2017 y 2018.
+
+[^16]: La base de datos que se descargó en julio de 2021 fue despublicada del portal de Coindesk. Sin embargo, todavía se puede consultar por medio de herramientas que recuperan versiones pasadas de páginas web. En el siguiente enlace se puede ver y bajar la información: <https://web.archive.org/web/20210728083011/https://www.coindesk.com/ICO-tracker>
+
+En segundo lugar, los registros de capitalización de mercado para el punto de corte (6 de septiembre de 2021) de cada moneda electrónica se extrajeron del portal CoinMarketCap por medio de un software pago de web scraping. Con esta información se tienen los datos suficientes para construir el vector outcome del modelo:
+
+$$
+Rentabilidad~ICO_{i}=\left\lbrace\begin{array}{c} NO~Rentable:~si~\frac{Market~Cap_{i}-Recaudo_{i}}{Recaudo_{i}}-\sum Inflación_{i}<0\\ Rentable:~en~caso~contrario \end{array}\right.
+$$
+
+CoinMarketCap es el principal agregador de información de criptomonedas. Por esto, de este portal también se extrajeron la mayoría de los inputs de la literatura relacionada: tener página web, si el proyecto cuenta con un White Paper (o no), tener el código Blockchain publicado en Github (o no). Además, de aquí se obtuvieron los datos sobre el tipo la oferta (finita o infinita).
+
+El resto de inputs se construyeron con otras metodologías y fuentes de información: Para la variable "Número de ICO" se utilizó el vector outcome y se contrastaron las fechas de las emisiones para calcular cuántas ICO ocurrieron en el respectivo mes.; Para las variables VIX (nivel y variación) y del comportamiento del bitcóin, se descargaron los datos de los portales de Nasdaq y de Investing. Y finalmente se utilizó Google trends para descargar los datos de búsquedas de los seis principales términos relacionados con la palabra "ICO".
+
+Tras el cruce y la compilación de las diferentes fuentes de información, se logró construir una base de datos con 357 observaciones de ICO ocurridas entre febrero de 2014 y julio de 2018. Una muestra que representa más de \$1.325 millones en recaudación de inversionistas tempranos.
+
+En el **Cuadro 3** se aprecia que hay en total hay 17 variables: entre ellas el outcome que caracteriza cada emisión entre No Rentable y Rentable (el criterio se explica en la sección de outcome e inputs); y hay 16 inputs que se dividen entre los de la literatura relacionada y las variables propuestas en esta investigación.
+
+## Autocrítica de los datos
+
+Las observaciones de ICO usadas durante la investigación tienen diferentes tiempos desde su emisión hasta la fecha de corte (6 de septiembre 2021): el rango de duración varía entre 37 y 87 meses. Esto implica que los datos tienen censura estadística.
+
+Al analizar la naturaleza de los datos con base a la metodología de la investigación, se puede concluir que hay censura por la derecha. La fecha de corte representa un límite (superior) de tiempo para que las observaciones (ICO) alcancen la categoría de interés para la investigación (rentabilidad de largo plazo). 
+
+Se trata de un fenómeno que se puede estudiar por medio del análisis de "tiempo hasta el evento", o **Análisis de Supervivencia.** Es una literatura común en las investigaciones de la medicina estadística en donde es importante saber el estado de un paciente a lo largo de un periodo de tiempo truncado. Por ejemplo, saber cuántos pacientes con cáncer están con vida después de tres años.
+
+Kaplan-Meier es la técnica dominante o más frecuente dentro de esta literatura. Por medio de esta metodología se puede construir la curva de supervivencia. Lo cual permite visualizar cómo se comportan en el tiempo las probabilidades de que se de un evento puntual: sobrevivir, curarse; o estimar las probabilidades de que las ICO alcancen la rentabilidad de largo plazo, el objetivo de esta investigación.
+
+Sin embargo, esta investigación **no puede implementar las técnicas de Análisis de Supervivencia** dado que no fue posible conseguir de forma confiable y transparente los datos históricos de Capitalización de Mercado de las 357 ICO que se utiliza durante la investigación. Información vital para poder estimar correctamente la **curva de Kaplan-Meier**. Por lo que la censura estadística es un problema transversal a los resultados.
+
+Pese a este problema con los datos, se analizarán los resultados de forma transparente con base a los respectivos indicadores de desempeño que arrojen las tablas de confusión de los modelos clasificadores.
+
+# Resultados
+
+Los dos algoritmos de Aprendizaje de Máquinas se corrieron con una base de entrenamiento equivalente al 55% de las observaciones (196 ICO). Asimismo, el resto de los registros (161) servirán como base de prueba para calcular las diferentes medidas de desempeño de los resultados.
+
+## Árbol de decisión
+
+Con Árbol de Decisión se logró construir un modelo clasificador por medio de 33 nodos. En la **Figura 3** se puede apreciar el diagrama de flujo de cómo el algoritmo particiona la información con base a las inputs más importantes para llegar a un nodo final, en donde se revela la probabilidad de que cada ICO sea No Rentable o Rentable en el largo plazo.
+
+### Desempeño del Árbol de Decisión
+
+Para algoritmos de clasificación las medidas de desempeño se calculan por medio de una matriz de confusión que permite observar qué tantas observaciones de la base de prueba fueron clasificadas correctamente por medio del modelo entrenado (**Cuadro 4**).
+
+|            |             |             |            |       |
+|------------|-------------|-------------|------------|-------|
+|            |             |             | Referencia |       |
+|            |             | No Rentable | Rentable   | Total |
+|            | No Rentable | 63          | 29         | 92    |
+| Predicción | Rentable    | 28          | 22         | 50    |
+|            | Total       | 91          | 51         | 142   |
+
+: Matriz de confusión del algoritmo Árbol de Decisión
+
+El **Cuadro 5** muestra que el Árbol de Decisión tiene una exactitud del 59%, que es el indicador general del desempeño del modelo. Además, tiene una precisión del 68,4%, que es el porcentaje de valores positivos clasificados correctamente. También se encontró una especificidad del 43,1%, un indicador que mide qué tantas ICO Rentables fueron clasificadas como Rentables.
+
+$$Exactitud= 
+\frac{VP+VN}{VP+FP+VN+FN}$$
+
+$$
+Precisión=\frac {VP}{VP+FP}
+$$
+
+$$Especifidad= 
+\frac{VN}{VN+FP}$$
+
+$$Sensibilidad= 
+\frac{VP}{VP+FN}$$
+
+Para los objetivos de la investigación es particularmente importante la sensibilidad, la tasa de verdaderos positivos. De las 91 ICO No Rentables, 63 fueron clasificadas correctamente. Lo que implica una sensibilidad del 69,2%. 
+
+Este indicador (la sensibilidad) también está relacionado con el Error Tipo II: los Falsos Negativos que en este caso son las ICO No Rentables que fueron clasificadas como Rentables. Este dato es importante porque puede atribuirse a las pérdidas para las inversionistas dentro del algoritmo clasifcador.
+
+Para este caso (Árbol de Decisión), 28 observaciones representan el Error Tipo II. Lo que indica que este modelo clasificador produjo pérdidas en 28 de las ICO en la base de prueba.
+
+Otro indicador relevante es el Error Tipo I, es decir, los falsos positivos que en este caso son las ICO Rentables que fueron clasificadas como No Rentables. Lo que sugiere que este indicador refleja un costo de oportunidad, pues representa ganancias no percibidas al no entrar en activos con potencial de rentabilidad.
+
+Para este algoritmo, 29 observaciones representan el Error Tipo I, lo que sugiere que en este modelo clasificador hay 29 oportunidades desaprovechadas de inversión con rentabilidad de largo plazo.
+
+De hecho, a nivel general los indicadores de desempeño muestran que el modelo clasificador es mejor para predecir ICO No Rentables que Rentables en el largo plazo. Lo que en otras palabras significa que es mejor para reducir las pérdidas que para generar ganancias.
+
+No obstante, se debe considerar el hecho de que la base de datos del modelo tiene una mayor proporción de ICO No Rentables (61%) que Rentables. Este fenómeno se llama desbalance de clase. Si bien no necesariamente compromete los resultados, si requiere usar métricas adicionales de análisis.
+
+Para controlar este efecto de desbalance de clase, se suele usar el F-Score. La métrica combina tanto la sensibilidad como la precisión, permitiendo obtener un resultado global de tanto la tasa de verdaderos positivos como de verdaderos negativos.  
+
+> Dado que la medida F-score reduce el rendimiento del modelo a un solo número, proporciona una forma conveniente de comparar varios modelos uno al lado del otro. Sin embargo, este supone que se debe asignar el mismo peso a la precisión y la sensibilidad, una suposición que no es siempre válido (Lantz, 2015).
+
+$$F-Score= 
+\frac{2 \times Sensibilidad \times Precisión}{Sensibilidad+Precisión}$$
+
+El Árbol de Decisión tiene un F-score del 68%. Es un resultado 9 puntos porcentuales mayor al que registraba la exactitud del modelo. Entonces, sí se aprecia un cambio en el desempeño al controlar el efecto del desbalance de clase. Lo que sugiere que este debe ser el indicador de desempeño global que debe servir como el principal punto de referencia y de comparación con otros algoritmos y modelos.
+
+| Medida                           | Resultado |
+|----------------------------------|-----------|
+| Exactitud                        | 59%       |
+| Precisión                        | 68,4%     |
+| Sensibilidad                     | 69,2%     |
+| Especificidad                    | 43,1      |
+| F-Score                          | 68%       |
+| Falsos Positivos (Error Tipo I)  | 29        |
+| Falsos Negativos (Error Tipo II) | 28        |
+
+: Medidas de Desempeño del algoritmo Árbol de Decisión
+
+```{=latex}
+\begin{figure}[t]
+```
+```{r Arbol de Decisión, echo=FALSE, fig.height=35, fig.width=40}
+ico_tree = get(load("../modelos/ico_tree.RData"))
+plot(ico_tree)
+```
+
+```{=latex}
+\caption{Diagrama de flujo del algoritmo Árbol de Decisión\label{fig:Arbol de Decisión}}
+\textit{Nota:} El gráfico muestra cómo el algoritmo particiona la información con base a las características que logran la mayor ganancia de información, teniendo en cuenta los cambios en Índice de Entropía.
+\end{figure}
+```
+### Variables más importantes del Árbol de Decisión
+
+El algoritmo de Árbol de Decisión particiona la información por medio de las variables que logran la mayor ganancia de información, lo cual se mide con base a los cambios en los niveles de pureza (de las clases del outcome) de cada subconjunto. Este criterio permite construir la lista de variables más importantes para clasificar el outcome de interés: se les puede asignar un puntaje de 0 a 100, siendo 100 la más importante.
+
+Los resultados de la **Figura 4** muestran que las búsquedas del término "Initial Coin Offering", la variación porcentual del Índice de Volatilidad VIX, el tipo de oferta (finita o infinita), tener un White Paper y el Código Público en Github son las variables con mayor poder predictivo para clasificar las ICO No Rentables en el largo plazo. El resultado muestra que las variables de la literatura relacionada (que hablan sobre el éxito) son relevantes dentro de algoritmos de Aprendizaje de Máquinas. Pero también se aprecia que los inputs propuestos, como las búsqueda en Google (Initial Coin Offering), y la volatilidad financiera, son los inputs que más peso tiene a la hora de clasificar.
+
+```{r Est_tree, eval=FALSE, include=FALSE}
+
+#save(ico_tree = "ico_tree.RData")#
+
+ico_tree = get(load("../modelos/ico_tree.RData"))
+vip(ico_tree, num_features = 8, geom = "point", horizontal = FALSE, aesthetics = list(color = "blue", shape = 17, size = 8)) + theme_light()+ylab("Importancia") 
+
+ico_pred_tree <- predict(ico_tree, ico_test)
+
+CrossTable(ico_pred_tree, ico_test$Rentabilidad, prop.chisq=FALSE, prop.c=FALSE, prop.r=FALSE, dnn=c("Estimación", "Resultado"))
+
+confusionMatrix(ico_test$Rentabilidad, ico_pred_rf)
+F1_Score(ico_test$Rentabilidad, ico_pred_rf, positive = NULL)
+
+
+
+```
+
+```{=latex}
+\begin{figure}[t]
+```
+```{r Tree_vap_imp, echo=FALSE, warning=FALSE, fig.retina=1, fig.pos="H"}
+
+ico_tree = get(load("../modelos/ico_tree.RData"))
+ico_tree2 = get(load("../modelos/ico_tree2.RData"))
+vip(ico_tree2, num_features = 5, geom = "point", horizontal = FALSE, aesthetics = list(color = "blue", shape = 17, size = 4)) + theme_light()+ylab("Importancia") 
+```
+
+```{=latex}
+\caption{Variables más importantes para el algoritmo Árbol de Decisión \label{fig:Tree_vap_imp}}
+\textit{Nota:} La gráfica muestra las variables más importantes del algoritmo Árbol de Decisión. La medida de importancia se determina con base a la ganancia de información que se logra al dividir los datos por una variable determinada, teniendo en cuenta los cambios en Índice de Entropía. En este caso se aprecia las búsquedas del término"Initial Coin Offering", la variación porcentual del Índice de Volatilidad VIX, el tipo de oferta (finita o infinita), tener un White Paper y el Código Público en Github son las variables con mayor poder predictivo para clasificar las ICO No Rentables en el largo plazo.
+\end{figure}
+```
+## Bosque Aleatorio
+
+Para mitigar los efectos de sesgo en las particiones y los riesgos de sobre o subajuste que se suelen presentar con el algoritmo de Árbol de Decisión, se corrió un modelo aplicando la metodología de Bosque aleatorio (Random Forest). Se entrenó un modelo clasificador por medio árboles con muestras aleatorias (bootstrapping con repetición), que a su vez se construyeron con diferentes conjuntos de características (aleatorias).
+
+No hay una regla que determine el número óptimo de árboles para entrenar los modelos de Bosque Aleatorio, pues la efectividad puede variar dependiendo del tamaño y el tipo de datos (y su complejidad). Sin embargo, para este modelo se seguirá el criterio expuesto por Lantz (2015) que indica que el número de árboles debe ser la raíz cuadrada del número de predictores del modelo. Entonces, en este caso se usarán cuatro árboles ya que hay 16 inputs.
+
+$$
+Número~Árboles=\sqrt{Número~Predictores} 
+$$
+
+### Desempeño de Bosque Aleatorio
+
+Al igual que en Árbol de Decisión, las medidas de desempeño del algoritmo de Bosque Aleatorio se extraen de su respectiva tabla de confusión. En el **Cuadro 6** se puede ver que el modelo registra una exactitud del 63,3%, una precisión del 70,6%, una sensibilidad del 72,2%, una especificidad del 48,1% y un F-Score del 71,4%. 
+
+Con base al cambio en F-Score, se encuentra que el desempeño del modelo de Bosque Aleatorio es marginalmente superior al de Árbol de Decisión (**Cuadro 7**), con una diferencia de menos de cuatro puntos porcentuales. Pero su valor agregado también radica en que mitiga los efectos del sesgo en las particiones y de los riesgos de sobreajuste o subajuste.
+
+También se destaca que en Bosque Aleatorio hay una reducción de tanto el Error Tipo I (de 29 a 25 observaciones) y Error Tipo II (de 28 a 27). Es decir, hay menos costo de oportunidad de inversión por clasificar ICO Rentables como No Rentables, y hay menos pérdidas por clasificar ICO No Rentables como Rentables.
+
+|            |             |             |            |       |
+|------------|-------------|-------------|------------|-------|
+|            |             |             | Referencia |       |
+|            |             | No Rentable | Rentable   | Total |
+|            | No Rentable | 65          | 25         | 90    |
+| Predicción | Rentable    | 27          | 25         | 52    |
+|            | Total       | 92          | 50         | 142   |
+
+: Matriz de confusión del algoritmo Random Forest
+
+|                                  | Árbol de Decisión | Bosque Aleatorio |
+|----------------------------------|-------------------|------------------|
+| Exactitud                        | 59%               | 63,3%            |
+| Precisión                        | 68,4%             | 70,6%            |
+| Sensibilidad                     | 69,2%             | 72,2%            |
+| Especificidad                    | 43,1%             | 48,1%            |
+| F-Score                          | 68%               | 71,4%            |
+| Falsos Positivos (Error Tipo I)  | 29                | 25               |
+| Falsos Positivos (Error Tipo II) | 28                | 27               |
+
+: Desempeño según algoritmos
+
+```{r Est Random, include=FALSE}
+set.seed(821)
+ico_rf <- randomForest(x=ico_train[-1], y=ico_train$Rentabilidad, importance=TRUE, ntree = 4)
+ico_pred_rf <- predict(ico_rf, ico_test)
+
+CrossTable(ico_pred_rf, ico_test$Rentabilidad, prop.chisq=FALSE, prop.c=FALSE, prop.r=FALSE, dnn=c("Estimación", "Resultado"))
+
+confusionMatrix(ico_test$Rentabilidad, ico_pred_rf)
+
+
+```
+
+### Variables más importantes de Bosque Aleatorio
+
+Aunque Random Forest sea un modelo *Black Box*, hay un amplio portafolio de técnicas para interpretar los resultados de forma intuitiva. Y a la luz de los objetivos de esta investigación, hay cuatro medidas que son particularmente útiles para poder identificar las variables más importantes para clasificar ICO No Rentables. 
+
+#### Mean Decrease Gini
+
+La primera medida de importancia es el "Mean Decrease Gini" (MDG). Es un indicador que revela qué tanto se reduce en promedio la impureza del nodo terminal al particionar la información con determinada característica. De esta manera, entre más alto sea el MDG más importante será esa variable para el modelo de clasificación. 
+
+En la **Figura 5** se puede ver que las variables más importantes son la variación porcentual del Índice de Volatilidad VIX, las búsquedas del término "Ethereum", la variación del VIX, el volúmen del Bitcóin y búsquedas del término "Initial Coin Offering".
+
+#### Mean Decrease Accuracy
+
+La otra medida a considerar es la "Mean Decrease Accuracy" (MDA)**.** Es una metodología que mide qué tanto se reduce la exactitud del modelo al retirar una variable determinada. Es decir, mide el impacto de no tener esa característica.
+
+Se puede apreciar en la **Figura 5** que el precio del Bitcóin, las búsqueda del término "Ethereum" y de "ICO Crypto", el número de ICO por mes y tener un WhitePaper son las variables más importantes (las que más bajan la exactitud del modelo si se les retira del set de inputs).
+
+Se debe resaltar que tanto en MDA y por MDG la mayoría de Inputs propuestos muestran mayor peso dentro del modelo clasificador (Bosque Aleatorio) que las variables que están presentes en la literatura relacionada.
+
+```{=latex}
+\begin{figure}[t]
+```
+```{r RF_Var_Imp, echo=FALSE, fig.align='center', fig.height=15, fig.width=25, out.height="97%", out.width="97%"}
+varImpPlot(ico_rf, main=NULL, bg="blue", cex.lab=2, cex.axis=2, cex.main=2, cex.sub=2)
+```
+
+```{=latex}
+\caption{Variables más importantes en el algoritmo Bosque Aleatorio según el MDA y el MDG\label{fig:RF_Var_Imp}}
+\textit{Nota:} *A la izquierda se encuentran las variables más importantes según el Mean Decrease Accuracy (MDA). En esta metodología se mide qué tanto se reduce la exactitud del modelo al retirar una variable determinada. Es
+decir, mide el impacto de no tener esa característica.* A la derecha se encuentran las variables más importantes según el Mean Decrease Gini (MDG). Este índicador revela qué tanto se reduce en promedio la impureza del nodo terminal al particionar la información con determinada característica. De esta manera, entre más alto sea el MDG más importante será esa variable para el modelo de clasificación.
+\end{figure}
+```
+#### Partial Dependence Plots
+
+La tercera técnica que se usará son las **"**Partial Dependence Plots" (PDP). Es una metodología que permite medir qué tanto depende una clase del outcome (ICO no Rentables, en este caso) respecto a un input del modelo. Para inputs categóricos se puede apreciar el efecto diferenciado según cada clase. Y para inputs continuos los resultados son particularmente interesantes ya que permite observar los cambios en la dependencia a lo largo de una función.
+
+En la **Figura 6** se puede observar que las ICO No Rentables en el largo plazo tienen una dependencia mayor con: SÍ tener una página web, NO tener un White Paper, publicar el código en Github y tener una oferta infinita de monedas o tokens. Estos resultados son contrastantes a los de la literatura relacionada pues Howell, Niessner y Yermack (2019), y Cerchiello y Toma (2018), encontraron una relación positiva entre el éxito de la ICO y tener White Paper y revelar el código fuente al público.
+
+En la **Figura 6** también se puede ver el comportamiento continuo de la dependencia entre las ICO No Rentables respecto a los inputs propuestos. Se puede apreciar una tendencia positiva en la dependencia con el precio del Bitcóin, la variación porcentual del índice de Volatilidad VIX, las búsquedas del término "ICO Crypto", las búsquedas del término "Cryptocurrency" y las búsquedas del término "Initial Coin Offering". En contraste, hay una tendencia negativa marcada en el volumen del Bitcoin y las búsquedas del término "Ethereum".
+
+Para el resto de inputs hay comportamiento volátil en el que la dependencia sube o cae a lo largo de la función. Por ejemplo, las ICO No Rentables muestran una tendencia positiva en la dependencia con el número de ICO por mes durante la mayor parte de la PDP, pero después de las 25 ICO por mes la dependencia comienza a caer.
+
+```{=latex}
+\begin{figure}[t]
+```
+```{r Dependence Plots, echo=FALSE, fig.height=28, fig.width=35, paged.print=FALSE}
+par(mfrow=c(4,4))
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Página", which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "White Paper", which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Código", which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Tipo de oferta", which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var =  "ICO por mes", which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var =  "VIX", which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var =  "Variación VIX", which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var =  "Precio Bitcóin", which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var =  "Variación Bitcóin" , which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Volúmen Bitcóin" , which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "BG ICO"  , which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "BG ICO Crypto"   , which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "BG Cryptocurrency"   , which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "BG Initial Coin Offering"   , which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "BG Bitcoin"  , which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var =  "BG Ethereum"  , which.class="NO_RENTABLE", main="", cex.lab=3, cex.axis=3, cex.main=3, cex.sub=3)
+
+
+```
+
+```{=latex}
+\caption{Partial Dependence Plots con las variables del algoritmo Bosque Aleatorio\label{fig:Dependence Plots}}
+\textit{Nota:}Partial Dependence Plots (PDP) es una metodología que permite medir qué tanto depende una clase del outcome (ICO no Rentables, en este caso) de una característica del modelo. Para inputs categóricos se puede apreciar el efecto diferenciado según cada clase. Y para inputs continuos los resultados son particularmente interesantes ya que permite observar los cambios en la dependencia a lo largo de una función.
+\end{figure}
+```
+\newpage
+
+#### Shap Values
+
+Los "Shapley Additive Explanations", o también conocidos "Shap Values" (SV), son la cuarta medida para encontrar las variables más importantes del algoritmo de Bosque Aleatorio. Es una técnica extraída de la teoría de juegos que ha tomado relevancia para interpretar los resultados de los modelos "Black Box" de Aprendizaje de Máquinas. Se creó con el fin de evaluar el peso de los jugadores dentro de un juego. Pero se adaptó para medir el impacto de las variables (los jugadores) dentro de un modelo de clasificación (el juego). 
+
+Los "Shap Values" se construyen por medio de una serie permutaciones en torno a un determinado input. Con esta información se construye un promedio marginal de la contribución de cada variable para el resultado del modelo clasificador. Lo que en este caso permite encontrar el peso de cada input.
+
+La **Figura 7** muestra que las variables que más contribuyen, o peso tienen, dentro del modelo clasificador son: las búsquedas del término "Initial Coin Offering", las búsquedas del término "Ethereum", el precio del Bitcóin, las búsquedas del término "ICO Cryptocurrency" y búsquedas del término "ICO". También se encontró que el modelo recibe una contribución negativa del tipo de oferta, y del número de ICO por mes. 
+
+```{=latex}
+\begin{figure}[t]
+```
+```{r Shap Values, echo=FALSE, fig.height=15, fig.pos="H", fig.width=20}
+
+plot(shap_ICO, max_vars=16)
+
+```
+
+```{=latex}
+\caption{Shap Values de las variables del algoritmo Bosque Aleatorio.\label{fig:Shap Values}}
+\textit{Nota:} Los Shap Values es una técnica extraída de la teoría de juegos que ha tomado relevancia para interpretar los resultados de los modelos “Black Box” de Aprendizaje de Máquinas. Se creó con el fin de evaluar el peso de los jugadores dentro de un juego. Pero se adaptó para medir el impacto de las variables (los jugadores) dentro de un modelo de clasificación (el juego).
+\end{figure}
+```
+# Pruebas de robustez
+
+## Modelo Logit
+
+Los algoritmos de Aprendizaje de Máquinas propuestos buscan expandir el entendimiento de la rentabilidad de largo plazo de las ICO. Sin embargo, dado que en la mayoría de literatura relacionada se usaron modelos OLS 2SLS y Logit, se considera pertinente complementar el análisis bajo una metodología econométrica. Lo que busca obtener resultados más amplios y precisos.
+
+Para la metodología econométrica se usará un Logit binomial ya que tiene propiedades y características que permiten adaptar los datos y vectores de ICO. Al igual que en los modelos de Aprendizaje de Máquinas usados anteriormente, la variable dependiente (del Logit binomial) tendría dos clases: tomará el valor de 1 para las ICO No Rentables y 0 para ICO Rentables. Y se usará todo el set de 16 inputs de los modelos pasados como variables independientes.
+
+$$
+P(Y=1=ICO~NO~Rentable~|~ X= Inputs)=F(X\beta)=\frac{e^{X\beta}}{1+e^{X\beta}}
+$$
+
+### Desempeño del modelo Logit
+
+Aunque en el Logit el outcome predicho sea una probabilidad, se puede construir una tabla de confusión al tener un criterio que determine bajo qué valores (probabilidades) se clasifica cada clase (del outcome). En este caso, las ICO cuya probabilidad sea superior a 0,5 fueron clasificadas como No Rentables. Y las que tenían probabilidad menor a este umbral fueron clasificadas como Rentables. Lo que implica que es posibe tener medidas comparables entre esta técnica econométrica con los algoritmos de Aprendizaje de Máquinas.
+
+En el **Cuadro 8** se pueden ver los resultados de la matriz de confusión del Logit. El modelo registra una exactitud del 74,6%, una precisión del 85%, una sensibilidad del 77%, una especificidad del 67% y un F-Score del 81,4%. Se encuentra que todos los indicadores de desempeño de la metodología econométrica son mejores que los del algoritmos de Aprendizaje de Máquinas. Debido a las prioridades de investigación, se destaca la obtención de un indicador de sensibilidad del 77%. Lo que implica que el modelo clasifica correctamente 77 de cada 100 ICO No Rentables en el largo plazo.
+
+También es notable la mejora del Logit en cuanto a la reducción del Error Tipo I (de 25 a 13 observaciones) y Error Tipo II (de 27 a 23). De hecho, el error Tipo I es el indicador que tiene la mayor mejora de todas las métricas, con una reducción de casi el 50% de las observaciones que generan un costo de oportunidad de inversión por clasificar ICO Rentables como No Rentables.
+
+|            |             |             |            |       |
+|------------|-------------|-------------|------------|-------|
+|            |             |             | Referencia |       |
+|            |             | No Rentable | Rentable   | Total |
+|            | No Rentable | 79          | 13         | 92    |
+| Predicción | Rentable    | 23          | 27         | 50    |
+|            | Total       | 102         | 40         | 142   |
+
+: Matriz de Confusión del modelo Logit
+
+|                                  | Árbol de Decisión | Bosque Aleatorio | Logit |
+|---------------------------|---------------|---------------|---------------|
+| Exactitud                        | 59%               | 63,3%            | 74,6% |
+| Precisión                        | 68,4%             | 70,6%            | 85%   |
+| Sensibilidad                     | 69,2%             | 72,2%            | 77%   |
+| Especificidad                    | 43,1%             | 48,1%            | 67%   |
+| F-Score                          | 68%               | 71,4%            | 81,4% |
+| Falsos Positivos (Error Tipo I)  | 29                | 25               | 13    |
+| Falsos Positivos (Error Tipo II) | 28                | 27               | 23    |
+
+: Desempeño según algoritmos
+
+### Variables significativas (importantes) del modelo Logit
+
+En el caso del Logit la significancia puede ser considerada como una medida de la importancia de las variables independientes (inputs) sobre el modelo. Es decir, si la variable es significativa implica que tiene valor predictivo para estimar la probabilidad de que una ICO sea No Rentable o Rentable.  
+
+En el **Cuadro 10** se puede ver el resultado de la regresión Logit. Se aprecian los coeficientes para cada una de las variables y sus respectivos "p-values". Dentro del modelo solo las variables White Paper, la variación del precio del Bitcóin y la búsqueda del término "Ethereum" son significativas. En este caso hay mayor importancia en las variables de la literatura relacionada.
+
+El resto de las 13 inputs no muestran significancia estadística, en algunos casos ni siquiera al 99%. Este resultado implica que hay pocas variables que demuestran tener poder predictivo sobre las probabilidades de que una ICO sea No Rentable o Rentable. El fenómeno puede ser atribuido a un problema de sobreajuste por insuficientes observaciones.
+
+> Si N (observaciones) no es mucho mayor que P (predictores), entonces puede haber mucha variabilidad en el ajuste de mínimos cuadrados, dando como resultado un sobreajuste y, en consecuencia, malas predicciones en el entrenamiento del modelo. (Gareth et al., 2021).
+
+Por otro lado, en el **Cuadro 11** se encuentran los efectos marginales del modelo, lo cual sirve para interpretar intuitivamente los resultados. De las variables que mostraron ser significativas, se encuentra que tener un White Paper disminuye en 4,2% la probabilidad de que la ICO sea No Rentable. Por su parte la variación del precio del Bitcóin reduce en 10%. Y las búsquedas del término "Ethereum" reduce en 0,2%.
+
+```{r Est_Logit, echo=FALSE, fig.align='center', message=FALSE, warning=FALSE, comment="", results='asis', fig.pos="H", out.height="97%", out.width="97%"}
+logit=glm(icod$Rentabilidad ~ ., data = icod) 
+
+ProbitScalar <- mean(dnorm(predict(logit, type = "link")))
+meffects <- ProbitScalar * coef(logit)
+
+
+par(mfrow=c(1,2))
+
+stargazer::stargazer(logit, type = "latex", title = "Regresión Logit", header = FALSE, report=("vc*p"), omit = "Constant", no.space = T)
+
+
+stargazer::stargazer(meffects, type = "latex", title = "Efectos Marginales Regresión Logit", header = FALSE, flip=T, omit = "Intercept", no.space = T)
+
+```
+
+### Oportunidades y limitaciones del Logit
+
+En todos los indicadores de desempeño el Logit binario es superior que los algoritmos de Árbol de Decisión y Random Forest. Lo que implica que la metodología econométrica es más efectiva que la de Aprendizaje de Máquinas a la hora de predecir la rentabilidad de largo plazo de las ICO.
+
+Pese al superior poder predictivo del Logit econométrico, este modelo presenta limitaciones respecto al objetivo de ampliar el entendimiento sobre la rentabilidad de largo plazo de las ICO por las pocas variables significativas. Lo cual se puede atribuir a varios factores, entre ellos, variables omitidas o insuficientes observaciones que están sesgando los estimadores.
+
+Pero, aunque estas no fueran las causas de las pocas variables significativas, se debe tener presente que esta es precisamente la virtud que se busca con la econometría: la parsimonia, explicar lo máximo posible con poco.
+
+Por otro lado, aunque los estimadores y los efectos marginales del Logit son una forma intuitiva para interpretar los reultados y la relación entre las características, pueden no ser tan amplios y versátiles que otras técnicas utilizadas dentro de la investigación.
+
+Por ejemplo, los algoritmos de Aprendizaje de Máquinas tiene un mayor espectro técnicas (MDA, MDG, Partial Depende Plots y Shap Values) que dan información sobre la exactitud, las implicaciones de omitir ciertas variables, la dependencia entre características e incluso el peso de cada variable que representan información nueva sobre la rentabilidad de las ICO.
+
+Precisamente, por esto es valioso la metodología híbrida de la investigación: mientras que el Logit econométrico es útil para identificar las variables importantes o estadísticamente significativas, los modelos de MA usan nuevos criterios para identificar patrones y variables relevantes (o con peso dentro de los modelos clasificadores) que podrían ser útiles para un inversionista a la hora de hacer una predicción sobre su inversión.
+
+\newpage
+
+## Regularización
+
+Ante las pocas variables significativas del Logit, se propone usar las técnicas de contracción o regularización para complementar el análisis de robustez. Son una serie de herramientas frecuentes en Aprendizaje de Máquinas que están precisamente diseñadas para atender los problemas de sobreajuste.
+
+> Este enfoque implica ajustar un modelo que involucre a todos los predictores (inputs). Sin embargo, los coeficientes estimados se reducen a cero en relación con las estimaciones de mínimos cuadrados. Esta contracción tiene el efecto de reducir la varianza. Dependiendo del tipo de regularización, algunos de los coeficientes se pueden estimar emparejado para ser exactamente cero. Por lo tanto, los métodos de contracción también pueden realizar selección de variables (Gareth et al., 2021).
+
+Las regresiones Ridge y Lasso son las técnicas más usadas para regularización. Son funciones que añaden (de diferentes formas) una penalización a la función de mínimos cuadrados ordinarios. Lo cuál implica que durante la optimización los coeficientes de algunos predictores serán aproximados, o llevados a cero, dependiendo de su impacto en la suma de cuadrados residual (RSS, por sus siglas en inglés).
+
+$$
+RSS=\sum_i^N((y_i-\beta_0-\sum_j^{p}\beta_jx_{ij})))^2; p=predictores
+$$
+
+$$
+Ridge=RSS+\lambda\sum_j^{p}\beta_j^2
+$$
+
+$$
+Lasso=RSS+\lambda\sum_j^p\ |\beta_j|
+$$
+
+El parámetro de regularización $\lambda$ sirve para controlar el impacto relativo de la penalización en las estimaciones del coeficiente de regresión. Cuando $\lambda$= 0, el término de penalización no tiene efecto y la regresión producirá las estimaciones de mínimos cuadrados. Sin embargo, cuando $\lambda \to\infty$, el impacto de la penalización por contracción crece y el coeficiente de regresión se aproximará a cero. (Gareth et al., 2021).
+
+Esto implica, que hay un trade-off en la elección de $\lambda$ . Pues entre más alto sea el término más se reduce la varianza del modelo, pero también implica mayor sesgo por la aproximación a cero de ciertos coeficientes. Pero entre más cerca a cero sea el término, menos sesgado será el modelo pero habrá menos impacto en el objetivo de mitigar el sobreajuste.
+
+Tanto en Lasso como en Ridge los coeficientes de la función de penalización aproximan a cero. Pero en Lasso algunos coeficientes sí pueden tomar el valor de cero, lo que ayuda para elección o descarte de variables del modelo.
+
+Por esto, para complementar el análisis de robustez, se propone correr un Logit con la estructura de penalización de las regresiones Lasso. Si bien es una apróximación desde Aprendizaje de Máquinas, también puede considerarse una metodología híbrida con la metodología econométrica.
+
+\newpage
+
+### Logit-Lasso
+
+```{r Lasso_Logit, include=FALSE}
+library(glmnet)
+set.seed(821)
+cross_val <- cv.glmnet(as.matrix(ico_traind[-1]), as.matrix(ico_traind$Rentabilidad), 
+                       family = 'binomial', 
+                       type.measure = 'class',
+                       alpha = 1, 
+                       nlambda = 100)
+
+fit_min <- glmnet(as.matrix(ico_traind[-1]), as.matrix(ico_traind$Rentabilidad), 
+              family = 'binomial', 
+              alpha = 1, 
+              lambda = cross_val$lambda.min)
+predictions_min <- predict(fit_min, newx = as.matrix(ico_testd[-1]), type = 'response')
+
+
+las_pred=as.factor(ifelse(predictions_min>0.5,"NO_RENTABLE", "RENTABLE"))
+confusionMatrix(ico_test$Rentabilidad, las_pred)
+
+```
+
+En la regresión Lasso los estimadores varían según el $\lambda$ que se utilice. Por esto, la elección de este parámetro es vital para el desempeño del modelo. La práctica dominante es aplicar técnicas de validación cruzada (*Cross-Validation*) para calibrar este término.
+
+Se elige una grilla (grid) de valores de $\lambda$ y se calcula el error de validación cruzada para cada valor (de $\lambda$) . Luego se selecciona el valor del parámetro ($\lambda$ ) para el cual el error de validación cruzada es el más pequeño. Finalmente, el modelo se vuelve a corrrer utilizando todas las observaciones disponibles, y el valor seleccionado del parámetro de sintonización (Gareth et al., 2021).
+
+Tras correr el Logit-Lasso con una grilla de 100 $\lambda$ , se encuentra que el término que mínimiza los errores de la validación cruzada es $\lambda$ = 0.03173567 (Ver **Figura 8**). Con este resultado se puede proceder a volver a correr el Logit-Lasso según la sintonización recomendada por Gareth et al., 2021, y así obtiener un modelo más para complementar el análisis de robustez.
+
+#### Desempeño Logit-Lasso
+
+**En el Cuadro 12 y 13** se aprecian las respectivas tablas de confusión y de desempeño del Logit-Lasso. Se puede ver que es superior en todos los indicadores de desempeño que los algoritmos Árbol de Decisión y Bosque Aleatorio. Pero tiene un desempeño más bajo frente al Logit econométrico en casi todas las métricas. No obstante, se destaca que en el caso del F-Score, la diferencia entre el Logit y el Logit-Lasso es de tan solo 3,1 puntos porcentuales.
+
+En este caso también hay una reducción de casi el 50% del Error Tipo I, lo que implica que solo 7 observaciones representan costos de oportunidad de inversión. Sin embargo, también es llamativo que con con el Logit-Lasso hay un incremento considerable del Error Tipo II, lo que sugiere que se aumenta las pérdidas dentro del modelo clasificador por clasificar ICO No Rentables como Rentables.
+
+```{=latex}
+\begin{figure}[t]
+```
+```{r lamda_min, echo=FALSE, fig.pos="H"}
+plot(cross_val, ylab="Error de Clasificación")
+```
+
+```{=latex}
+\caption{Elección $\lambda$ para Logit-Lasso \label{fig:lamda_min}}
+\textit{Nota:} La gráfica muestra cómo cambia el error de clasificación de un Logit con una función de penalización Lasso. Tras correr una grilla de 100 $\lambda$, se encuentra que $\lambda$  = 0.03173567 es el término que mínimiza el error. 
+\end{figure}
+```
+|            |             |             |            |       |
+|------------|-------------|-------------|------------|-------|
+|            |             |             | Referencia |       |
+|            |             | No Rentable | Rentable   | Total |
+|            | No Rentable | 85          | 7          | 92    |
+| Predicción | Rentable    | 40          | 10         | 50    |
+|            | Total       | 125         | 17         | 142   |
+
+: Matriz de Confusión del modelo Logit-Lasso
+
+|                                  | Árbol de Decisión | Bosque Aleatorio | Logit | Logit-Lasso |
+|---------------------|-------------|-------------|-------------|-------------|
+| Exactitud                        | 59%               | 63,3%            | 74,6% | 66,9%       |
+| Precisión                        | 68,4%             | 70,6%            | 85%   | 92,3%       |
+| Sensibilidad                     | 69,2%             | 72,2%            | 77%   | 68%         |
+| Especificidad                    | 43,1%             | 48,1%            | 67%   | 58,8%       |
+| F-Score                          | 68%               | 71,4%            | 81,4% | 78,3%       |
+| Falsos Positivos (Error Tipo I)  | 29                | 25               | 13    | 7           |
+| Falsos Negativos (Error Tipo II) | 28                | 27               | 23    | 40          |
+
+: Desempeño según algoritmos
+
+#### Variables más importantes de Logit-Lasso
+
+Los coeficientes del Logit-Lasso son el principal insumo de análisis para encontrar las variables más importantes del algoritmo. Dado la función de penalización, se puede establecer que las variables más importantes son aquellas cuyo valor absoluto está más alejado de cero. También, implica que las aquellas variables con coeficiente igual a cero fueron descartadas por este modelo, y por ende no tienen poder predictivo.
+
+\newpage
+
+La **Figura 9** muestra que las variables más importantes del algoritmo clasificador Logit-Lasso son: la Variación porcentual del VIX, tener un WhitePaper, la variación del Bitcóin, las búsquedas del término Initian Coin Offering, y el nivel del VIX.
+
+Se destaca que WhitePaper y la variación del precio del Bitcóin son variables que son significativas en el Logit econométrico, y también tienen coeficientes diferentes que cero en el Logit-Lasso. Por lo que estas dos variables son relevantes para ambas metodologías.
+
+En total el Logit-Lasso determina como importantes a cinco variables para el modelo clasificador, dos más que el Logit econométrico. Además, en este caso hay mayor presencia de inputs propuestos con pedir predictivo que inputs de la literatura relacionada. Por lo que esta metodología representa un aporte para el entendimiento de la rentabilidad de largo plazo de las ICO.
+
+```{=latex}
+\begin{figure}[t]
+\centering
+```
+```{r Log_lasso_imp, echo=FALSE, fig.pos="H", fig.align='center'}
+
+varImpL <- function(object, lambda = NULL, ...) {
+    
+    ## skipping a few lines
+    
+    beta <- predict(object, s = lambda, type = "coef")
+    if(is.list(beta)) {
+        out <- do.call("cbind", lapply(beta, function(x) x[,1]))
+        out <- as.data.frame(out, stringsAsFactors = TRUE)
+    } else out <- data.frame(Overall = beta[,1])
+    out <- abs(out[rownames(out) != "(Intercept)",,drop = FALSE])
+    out
+}
+
+
+lvv=as.data.frame(varImpL(fit_min, lambda = fit_min$lambda))
+xc=c(0.00000000, -0.41919243, 0.00000000, 0.00000000, 0.00000000, 0.03596316, 0.50522445, 0.00000000, -0.15807693, 0.00000000,0.00000000, 0.00000000, 0.00000000, 0.10667275, 0.00000000, 0.00000000)
+lv=cbind(row.names(lvv), xc, abs(xc))
+kable(lv, col.names = c("Variable", "Coeficiente", "Importancia"), row.names = F, align = "c")
+
+```
+
+```{=latex}
+\caption{Variables más importantes de Logit-Lasso \label{fig:Log_lasso_imp}}
+\textit{Nota:} La tabla muestra los coeficientes del algoritmo Logit Lasso con el $\lambda$  = 0.03173567 (que minimiza los errores de clasificación).Las variables más importantes son aquellas en donde el valor absoluto de sus coeficientes es diferente que cero. Las variables con coeficientes igual a cero, son aquellas que el modelo dejó por fuera. 
+\end{figure}
+```
+\newpage
+
+# Conclusiones
+
+Tras implementar una metodología de Aprendizaje de Máquinas, complementada con econometría y técnicas de regularización, aplicadas a una muestra de 357 ICO, se pueden resaltar las siguientes conclusiones.  
+
+1.  Se logra ampliar el entendimiento sobre la rentabilidad de largo plazo de las ICO ya que la mayoría de Inputs propuestos resultaron ser mas importantes que las variables de la literatura relacionada dentro de todas las metodologías implementadas (Árbol de Decisión, Random Forest, Logit y Logit-Lasso) y sus respectivas técnicas de análisis (MDA, MDG, PDP y Shap Values).
+
+2.  Si bien los resultados varían entre metodologías y técnicas de análisis, se encuentra que las búsquedas en Google relacionadas con el término "ICO", y las variables relacionadas con el Índice de Volatilidad VIX, resultaron ser en la mayoría de casos las de mayor poder predictivo. Por ende son las variables más importantes dentro de los algoritmos y modelos clasificadores de la rentabilidad de largo plazo de ICO.
+
+3.  Se encuentra una correlación positiva entre las variables más importantes y las ICO No Rentables en el largo plazo. Esto implica que entre más interés exista entre los inversionistas (medida con base a las búsquedas en Google), y entre mayor volatilidad exista dentro del sistema financiero global (medida con base al VIX y sus variaciones), más relación hay con ICO No Rentables en el largo plazo.
+
+4.  El Logit econométrico es el modelo con mejores indicadores de desempeño. Y debido a las prioridades de investigación, se destaca la obtención de un indicador de sensibilidad del 77%. Lo que implica que el modelo clasifica correctamente 77 de cada 100 ICO No Rentables en el largo plazo.
+
+5.  Hay valor en la metodología híbrida: mientras que el Logit econométrico es útil para identificar las variables importantes o estadísticamente significativas, los modelos de Aprendizaje de Máquinas usan nuevos criterios para identificar patrones y variables relevantes (o con peso dentro de los modelos clasificadores) que podrían ser útiles para un inversionista a la hora de hacer una predicción sobre su inversión. De manera que se encuentra que ambas aproximaciones son complementarias a la hora de analizar la rentabilidad de largo plazo de las emisiones de criptomonedas.
+
+\newpage
+
+# Comentarios finales
+
+## Discusión de los resultados
+
+Los resultados de esta investigación muestran que la rentabilidad de largo plazo de las emisiones de criptomonedas tienen correlaciones relevantes con variables externas, es decir, que no están relacionadas con las características propias de los respectivos proyectos cripto. Por ejemplo, se aprecia un importante peso dentro de los modelos clasificadores de las búsquedas en Google de los términos relacionados con "ICO", y de la volatilidad del mercado financiero medido con base al VIX.
+
+Las búsquedas en Google del los términos relacionados con "ICO" se pueden interpretar como una proxy del interés que hay entre los inversionistas por estos activos, revelando la demanda o el apetito por las emisiones de criptomonedas.
+
+Particularmente, esta investigación encontró que hay una relación positiva entre las ICO No Rentables en el largo plazo y estas búsquedas en Google. Lo que sugiere que a mayor interés, o demanda, menos rentable (en el largo plazo) será la respectiva emisión.
+
+Esto resultado se puede atribuir a un fenómeno de sobrerreacción del mercado. Entre más demanda, más se invierte durante la recaudación. Pero también implica que se pone una vara más alta para que la Capitalización de Mercado de la criptomoneda pueda superar este nivel (la recaudación) cuando se empieza a cotizar y tranzar.
+
+Por otro lado, el nivel y el cambio porcentual del Índice de Volatilidad VIX previo a la emisión también muestra un importante peso a la hora de clasificar ICO No Rentables. Entonces, entre mayor volatilidad exista dentro del mercado financiero hay más relación con las ICO No Rentables en largo plazo.
+
+Este resultado se puede interpretar como un efecto sustitución. La volatilidad en los activos del mercado financiero tradicional parece aumentar el interés por activos alternativos, en este caso las criptomonedas. Lo cual a su vez genera más demanda o apetito por las ICO, y por ende se genera una sobrereacción durante la recaudación. Provocando un fenómeno similar al de la vara muy alta para superar con la Capitalización de Mercado.
+
+Esto implica que los factores externos que estimulan la demanda por ICO son positivos para la recaudación, pero no son buenos para los inversionistas tempranos que buscan que sus activos se valoricen en el tiempo.
+
+### Implicaciones para las criptomonedas como dinero
+
+Los resultados sobre la rentabilidad de largo plazo de las ICO tienen implicaciones sobre el debate de si las criptomonedas pueden ser consideradas como dinero. Se trata de hecho, de una de las primeras discusiones desde que surgieron estos activos en 2009, con la emisión del bitcóin. Y desde entonces, la literatura ha intentado responder si cumplen con las características teóricas para ser consideradas monedas.
+
+La primera aproximación en este debate es determinar si las criptomonedas cumplen con la definición clásica sobre el dinero: medio de cambio, depósito de valor y unidad de cuenta.
+
+Parra, Arango, Bernal, et al. (2019) consideran que estas unidades digitales difícilmente pueden considerarse monedas, puesto que, al menos en su estado actual, tienen serias deficiencias para cumplir las funciones del dinero.
+
+De hecho, la literatura ha venido respaldando al Banco de Pagos Internacionales (BIS, por sus siglas en inglés) que sostiene que activos como el bitcóin deben ser considerados como critptoactivos, no criptomonedas, porque no cumplen con todas las condiciones del dinero.
+
+La segunda aproximación es determinar si las criptomonedas cumplen con los tres motivos por los que surge la demanda de dinero: transacción, precaución y especulación.
+
+Las criptomonedas no cumplen con las condiciones para ser demandadas como dinero de transacción, principalmente por sus costos de transacción sobre los que entidades como el Banco de Pagos Internacionales ya han advertido.
+
+> Las criptomonedas no pueden cumplir el papel del dinero como dispositivo de coordinación. Fundamentalmente, el dinero es una construcción social, ya que las personas aceptan dinero con la expectativa de que otros lo hagan en el futuro. Por lo tanto, el dinero exhibe externalidades de red positivas: cuanta más gente lo usa, más personas están dispuestas a hacerlo. En última instancia, estos efectos de red llevan a la sociedad a coordinarse en un solo dinero, lo que reduce los costos de transacción. Las cadenas de bloques, por otro lado, presentan externalidades de red negativas. Cuantas más transacciones realiza un usuario determinado en una cadena de bloques, más congestionan el sistema y mayores son las tarifas de transacción para todos los demás (BIS, 2022).
+
+Tampoco cumplen con las condiciones de demanda por precaución por la alta volatilidad por la que se destacan estos activos. De hecho, entidades como el ESMA han emitido alertas a los inversionistas por precisamente la incertidumbre que hay sobre estos activos.
+
+Finalmente, está la demanda por motivos de especulación, la cual es la condición que más se alinea con la naturaleza de las criptomonedas. Sin embargo, es justo en este punto en donde esta investigación aporta en la discusión de si esos activos pueden ser dinero.
+
+Los resultados de esta investigación muestran que en periodos de especulación, como cuando crecen las búsquedas en Google del término ICO, o cuando crece la volatilidad del mercado medido por el VIX, hay una correlación positiva con las ICO No Rentables en el largo plazo. Es decir, los resultados muestran que hay una relación inversa entre factores especuladores y la rentabilidad de estas inversiones.
+
+Esta conclusión, representa un argumento a favor de que las criptomonedas no deberían ser demandadas por motivos de especulación. Por ende, tampoco cumpliría con esta condición para ser considerada dinero.
+
+## Tensiones gratulatorias
+
+Una de las grandes conclusiones de la investigación es que las ICO son buenas para la recaudación de fondos pero no tanto para los que entran a este mercado esperando que sus recursos se valoricen en el tiempo. Es decir, hay asimetría en las rentabilidades, ya que los desarrolladores del proyecto tienden a tener mejores resultados que los inversionistas tempranos. Lo cual plantea una tensión regulatoria en torno a la emisiones de criptomonedas.
+
+Y se trata de un problema de tamaño significativo: se han invertido más de US\$20.0000 millones en ICO tan solo entre 2014 y 2018 según la base de datos de Coindesk. Por esto, en los últimos años varios gobiernos del mundo se han dado cuenta de la necesidad de fortalecer los controles sobre las emisiones de criptomonedas en aras de proteger a los inversionistas.
+
+Arango, Barrera, et al. (2018) compilaron los conceptos y las medidas de las diferentes autoridades reguladoras en torno a los criptoactivos, de las cuales se destacan:
+
+-   En Canadá, en 2018 la *Canadian Securities Adminsitrators* (CSA) y la *Ontario Securities Commission*
+    (OSC) reconocieron las oportunidades de rentabilidad y de negocio que hay en las ICO. Pero también señalaron su preocupación sobre la volatilidad, falta de transparencia en la valoración, custodia y liquidez de los criptoactivos relacionados.
+
+-   En Estados Unidos, en 2017 la *Securities and Exchange Commission* (SEC), determinó que las ICO son muy similares a las *Initial Public Offerings* (IPO) y, por lo tanto, el proceso debe ser igual de transparente, para lo cual ha creado una unidad cibernéticapara investigar las emisiones de criptomonedas. Además, indicó que los criptoactivos se encuentran sujetos a los requisitos de registro y divulgación de la información, teniendo en cuenta que la rentabilidad o beneficios que resultan de tal inversión están fuera del control del inversionista.
+
+-   En España, en 2018 la Comisión Nacional del Mercado de Valores (CNMV) ha requerido que cualquier emisión de critpoactivos sea previamente validada por una firma de servicios de inversión.
+
+-   En China (2018) y en Corea del Sur (2017) se prohibieron las operaciones de Initial Coin Offerings (ICO).
+
+Es claro entonces que para las autoridades reguladoras las ICO son activos que requieren supervisión, y sobre todo requerimientos de transparencia y de validación ante los inversionistas tempranos. Lo cual tiene sentido, pues el 61% de las ICO de esta investigación son No Rentables en el largo plazo. Lo que implica que hay propensión a los retornos negativos sobre estos recursos.
+
+Frente a esto resulta interesante la aproximación de la SEC de Estados Unidos: las ICO deben tener un proceso igual de transparente que una *Initial Public Offerings* (IPO). El problema es que las IPO están diseñados para empresas o proyectos ya constituidos y en fase de crecimiento, con información real e histórica que permita a los inversionistas realizar valoraciones con técnicas tradicionales y consolidadas: proyectando flujos, calculando el *Weighted Average Cost of Capital* (WACC), etc.
+
+Sin embargo, no es viable aplicar estas técnicas a las emisiones de criptomonedas pues en la mayoría de casos son propuestas de proyectos cripto, sin ejecución y con solo información ex-ante. Solo se podría en caso de que criptomonedas ya desarrolladas, con resultados tangibles y medibles.
+
+Entonces, si se trataran como una IPO, tal como sugiere la SEC, las ICO se converterían en un mecanismo de financiamiento de segunda o tercera etapa: para proyectos criptos ya consolidados y en fase de crecimiento. Pero, precisamente esto plantea un posible solución a la asimetría de rentabilidades: habría mayor grado y calidad de información para los posibles inversionistas tempranos; o al menos será más fácil distinguir a las emisiones de criptomonedas No Rentables.
+
+## Oportunidades de investigación
+
+Si bien se logra ampliar el entendimiento de las ICO al encontrar nuevas correlaciones entre la rentabilidad de largo plazo y variables asociadas al interés entre los inversionistas (medido con base a las búsquedas de Google), y la volatilidad del mercado financiero (con base al VIX), todavía hay un importante desconocimiento sobre estos activos que representan oportunidades para futuras investigaciones.
+
+Por ejemplo, debido a la asimetría positiva en los datos, los trabajos de Montaz (2021) y Fahlenbrach y Frattaroli (2021) obtuvieron resultados no concluyentes sobre la rentabilidad de largo plazo de las ICO.
+
+Se propone contribuir a este debate por medio del Análisis de Supervivencia. Es una literatura común en las investigaciones de la medicina estadística en donde es importante saber el estado de un paciente a lo largo de un periodo de tiempo truncado. Por ejemplo, saber cuántos pacientes con cáncer están con vida después de tres años. Pero se puede adaptar para analizar la rentabilidad de largo plazo de las ICO por medio de la metodología de Kaplan-Meier.
+
+> Es la forma más sencilla de calcular la supervivencia en el tiempo a pesar de todas estas dificultades asociadas con sujetos o situaciones. La curva de supervivencia se puede crear asumiendo varias situaciones. Implica calcular las probabilidades de que ocurra un evento en un momento determinado y multiplicar estas probabilidades sucesivas por cualquier probabilidad calculada anteriormente para obtener la estimación final (Goel et al., 2010)
+
+Es decir, la curva de supervivencia permite visualizar cómo se comportan en el tiempo las probabilidades de que se de un evento puntual: sobrevivir, curarse; o estimar las probabilidades de que las ICO sean rentables en el largo plazo. Lo que representa una nueva aproximación en esta discusión y que evita los problemas de asimetría positiva que se presentó en Montaz (2021) y Fahlenbrach y Frattaroli (2021).
+
+De hecho, Kaplan-Meier es también la técnica ideal para tratar el problema de censura estadística en los datos de esta investigación, pero que no se pudo aplicar por la imposibilidad de conseguir de una fuente confiable el continuo histórico de la Capitalización de Mercado de las 357 ICO utilizadas. Entonces, si se logra conseguir esta información, no solo se controlaría la censura estadística en los datos, sino que también se puede aportar a la literatura no concluyente al construir una curva de supervivencia de ICO Rentables.
+
+Obtener el continuo histórico del Capitalización de Mercado de las 357 ICO también permitiría aplicar otras técnicas que pueden resultar valiosos en la discusión de rentabilidad de largo plazo. Por ejemplo, se puede construir un modelo de volatilidad condicional, como un GARCH.
+
+Los modelos GARCH propuestos por Bollerslev (1986), que son una generalización del modelo de Engle (1982)[^17], establecen una varianza condicional al cuadrado de las observaciones anteriores y de las varianzas pasadas. De manera, que es una metodología que reconoce la heterocedasticidad en los datos de series de tiempo, y que es idonea para el modelaje y análisis de activos financieros cuyo precio presente puede verse influenciado por perturbaciones del pasado.
+
+[^17]: Premio Nobel de Economía en 2003 por introducir los modelos de volatilidad condicional.
+
+De esta manera, con los modelos GARCH se puede analizar cómo las perturbaciones del pasado, ya sea por una noticia del sector cripto o un choque interno del proyecto, influencian el precio y en consecuencia la rentabilidad de las ICO. Es un metodología que no se ha incorporado dentro de la literatura relacionada, y representa una oportunidad para ampliar el entendimiento de estos activos.
+
+# Dedicatoria
+
+*Para mis hermosas: Natalía Madrid, el amor de mi vida; y mi hija María Antonia, por siempre mi princesa.*
+
+\newpage
+
+# Bibliografía
+
+-   Arango, C., Barrera, M., Bernal, J., & Boada, A. (2018). Criptoactivos. Banco de la República. Retrieved from Banco de la República website: <https://www.banrep.gov.co/es/publicaciones/documento-tecnico-criptoactivos>
+
+-   Bakos, Yannis and Halaburda, Hanna, The Role of Cryptographic Tokens and ICOs in Fostering Platform Adoption (June 30, 2018). Available at SSRN: <https://ssrn.com/abstract=3207777> or <http://dx.doi.org/10.2139/ssrn.3207777>
+
+-   Bank for International Settlements, Boissay, F., Cornelli, G., Doerr,  Sebastian , & Frost, J. (2022). Blockchain scalability and the fragmentation of crypto. Retrieved from <https://www.bis.org/publ/bisbull56.htm>
+
+-   Binance Research. (2021, enero). Global Crypto User Index. <https://research.binance.com/static/pdf/Global_Crypto_Index_2021.pdf>
+
+-   Campino, J., Brochado, A. & Rosa, Á. Initial coin offerings (ICOs): Why do they succeed?. Financ Innov 8, 17 (2022). <https://doi.org/10.1186/s40854-021-00317-2>
+
+-   Charpentier Arthur, Flachaire Emmanuel, Ly Antoine. Econometrics and Machine Learning. In: Economie et Statistique / Economics and Statistics, n°505-506, 2018. Big Data and Statistics (Part 1) pp. 147-169; doi :10.24187/ecostat.2018.505d.1970.
+
+-   Engle, R. F. (1982). Autoregressive Conditional Heteroscedasticity with Estimates of the Variance of United Kingdom Inflation. Econometrica, 50(4), 987--1007. <https://doi.org/10.2307/1912773> 
+
+-   ESMA highlights ICO risks for investors and firms. (2017, November 13). extraído el 12 de julio 2022, de <https://www.esma.europa.eu/press-news/esma-news/esma-highlights-ico-risks-investors-an> -firms
+
+-   Fahlenbrach, R., Frattaroli, M. ICO investors. Financ Mark Portf Manag 35, 1--59 (2021). <https://doi.org/10.1007/s11408-020-00366-0>
+
+-   Goel MK, Khanna P, Kishore J. Understanding survival analysis: Kaplan-Meier estimate. Int J Ayurveda Res. 2010 Oct;1(4):274-8. doi: 10.4103/0974-7788.76794. PMID: 21455458; PMCID: PMC3059453. 
+
+-   James, G., Witten, D., Hastie, T., & Tibshirani, R. (2021). An introduction to statistical learning: With applications in R. Springer Nature.
+
+-   Julián A. Parra & Carlos Arango & Joaquín Bernal & José E. Gómez & Javier Gómez & Carlos León & Clara Machado & Daniel Osorio & Daniel Rojas & Nicolás Suárez & Eduardo Yanquen, 2019. "Criptoactivos: análisis y revisión de literatura," Revista ESPE - Ensayos sobre Política Económica, Banco de la República de Colombia, issue 92, pages 1-37, November.
+
+-   Lantz, B. (2015). Aprendizaje de Máquinas with R. Packt Publishing.
+
+-   Myalo A.S., Glukhov N.Yu. Factors of success of Initial Coin Offering. The empirical evidence from 2016--2019. Finance: Theory and Practice. 2019;23(5):30-49. DOI: 10.26794/2587-5671-2019-23-5-30-49 
+
+-   Paola Cerchiello & Anca Mirela Toma, 2018. "ICOs success drivers: a textual and statistical analysis," DEM Working Papers Series 164, University of Pavia, Department of Economics and Management.
+
+-   Paul P. Momtaz (2021) The Pricing and Performance of Cryptocurrency, The European Journal of Finance, 27:4-5, 367-380, DOI: 10.1080/1351847X.2019.1647259
+
+-   Sabrina T Howell, Marina Niessner, David Yermack, Initial Coin Offerings: Financing Growth with Cryptocurrency Token Sales, The Review of Financial Studies, Volume 33, Issue 9, September 2020, Pages 3925--3974, <https://doi.org/10.1093/rfs/hhz131> 
+
+-   Tim Bollerslev,Generalized autoregressive conditional heteroskedasticity, Journal of Econometrics, Volume 31, Issue 3, 1986, Pages 307-327, ISSN 0304-4076, [https://doi.org/10.1016/0304-4076(86)90063-1.](https://doi.org/10.1016/0304-4076(86)90063-1.)
+
+-   Yan Liu & Tian Xie (2019) Machine learning versus econometrics: prediction of box office, Applied Economics Letters, 26:2, 124-130, DOI: 10.1080/13504851.2018.1441499
+
+    \
+
+    \

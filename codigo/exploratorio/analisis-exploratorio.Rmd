@@ -1,0 +1,308 @@
+---
+title: "R-Tesis"
+author: "Juan Camilo Vega"
+date: "26/6/2022"
+output:
+  word_document: default
+  html_document:
+    df_print: paged
+  pdf_document: default
+editor_options: 
+  chunk_output_type: console
+---
+
+```{r, echo=FALSE}
+knitr::opts_chunk$set(
+    echo = TRUE,
+    fig.height = 3,
+    fig.width = 4,
+    message = FALSE,
+    comment = NA, error = TRUE)
+```
+
+
+
+#Tesis
+
+##Base
+```{r, include = FALSE, message=FALSE, warning=FALSE}
+library(C50)
+library(caret)
+library(tidyverse)
+library(gmodels)
+ico=read.csv("../../datos/ico_categorica.csv", sep = ";", stringsAsFactors = TRUE, header = TRUE, dec = ",")
+ico=ico[-1]
+ico=ico[-7]
+
+```
+
+
+```{r, echo=FALSE, warning=FALSE}
+library(psych)
+describe(ico, fast = TRUE, na.rm = FALSE, skew = False, ranges = FALSE)
+```
+
+
+
+```{r, echo=FALSE, results='asis'}
+str(ico)
+summary(ico)
+```
+
+
+#Survival
+```{r, echo=FALSE, warning=FALSE}
+library(survival)
+library(survminer)
+library(lubridate)
+library(dpylr)
+library(C50)
+library(caret)
+library(tidyverse)
+library(gmodels)
+ico=read.csv("../../datos/ico_categorica.csv", sep = ";", stringsAsFactors = TRUE, header = TRUE, dec = ",")
+ico=ico[-2]
+ico2=model.matrix(~ ico$Rentabilidad-1, ico)
+ico3=merge.data.frame(ico,ico2)
+surf=surv_fit(Surv(ico3$Días.entre.ICO.y.el.corte,ico3$`ico$RentabilidadNO_RENTABLE`)~1, data=ico3)
+
+plot(surv_fit(Surv(ico3$Días.entre.ICO.y.el.corte,ico3$`ico$RentabilidadNO_RENTABLE`)~1, data=ico3), xlab="días", ylab="supervicenica")
+
+##
+coxph(formula = Surv(ico3$Días.entre.ICO.y.el.corte,ico3$`ico$RentabilidadNO_RENTABLE`)~ico3$ICO.por.mes)
+
+
+##
+aareg(formula = Surv(ico3$Días.entre.ICO.y.el.corte,ico3$`ico$RentabilidadNO_RENTABLE`)~ico3$ICO.por.mes, data=ico3)
+```
+
+
+#Partir la base
+
+```{r, echo = TRUE, message=FALSE, warning=FALSE}
+ico=ico[-1]
+set.seed(821)
+train_sample <- sample(357,214)
+ico_train <- ico[train_sample, ]
+ico_test <- ico[-train_sample, ]
+round(prop.table(table(ico_train$Rentabilidad))*100, digits=1)
+round(prop.table(table(ico_test$Rentabilidad))*100, digits=1)
+```
+
+#Árboles de decisión
+```{r, echo = TRUE, message=FALSE, warning=FALSE}
+library(ggplot2)
+
+ico_tree <- C5.0(ico_train[-2], ico_train$Rentabilidad)
+summary(ico_tree)
+plot(ico_tree)
+
+#predecir:
+ico_pred_tree <- predict(ico_tree, ico_test)
+#Comparar resultados con la tabla de confusi?n:
+CrossTable(ico_pred_tree, ico_test$Rentabilidad, prop.chisq=FALSE, prop.c=FALSE, prop.r=FALSE, dnn=c("Estimación", "Resultado"))
+
+
+#Desempeño
+library(caret)
+confusionMatrix(ico_test$Rentabilidad, ico_pred_tree)
+library(MLmetrics)
+F1_Score(ico_test$Rentabilidad, ico_pred_tree, positive = NULL)
+
+```
+
+#Random Forest
+
+```{r, echo = TRUE, message=FALSE, warning=FALSE}
+library(randomForest)
+ico_rf <- randomForest(x=ico_train[-1], y=ico_train$Rentabilidad, importance=TRUE)
+ico_pred_rf <- predict(ico_rf, ico_test)
+
+CrossTable(ico_pred_rf, ico_test$Rentabilidad, prop.chisq=FALSE, prop.c=FALSE, prop.r=FALSE, dnn=c("Estimación", "Resultado"))
+
+#Analisis:
+plot(ico_rf, main = "Error Rates")
+
+
+round(importance(ico_rf, type=2),  2)
+varImpPlot(ico_rf, main="Gráfico 1: Importancia de las variables en Random Forest")
+
+#Desempeño
+library(caret)
+confusionMatrix(ico_test$Rentabilidad, ico_pred_rf)
+library(MLmetrics)
+F1_Score(ico_test$Rentabilidad, ico_pred_rf, positive = NULL)
+```
+
+
+
+
+
+#dependen plots 
+```{r, echo = TRUE, message=FALSE, warning=FALSE}
+library(pdp)
+library(vip)
+
+# Varia#Parciales NO_Rentables
+par(mfrow=c(1,4))
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Búsquedas", which.class="NO_RENTABLE", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Variación.bitcóin", which.class="NO_RENTABLE", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "ICOs.por.mes", which.class="NO_RENTABLE", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Oferta", which.class="NO_RENTABLE", main="")
+
+mtext("Gráfico 2", side = 3, line = -3, outer = TRUE)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Tipo", which.class="NO_RENTABLE", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Página", which.class="NO_RENTABLE", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Source.code", which.class="NO_RENTABLE", main="")
+partialPlot(ico_rf, pred.data = ico_train, x.var = "White.Paper", which.class="NO_RENTABLE", main="")
+
+
+
+
+
+
+
+# Varia#Parciales Rentables
+par(mfrow=c(1,4))
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Búsquedas", which.class="RENTABLE", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Variación.bitcóin", which.class="RENTABLE",main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "ICOs.por.mes", which.class="RENTABLE", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Oferta", which.class="RENTABLE", main="")
+
+mtext("Gráfico 3", side = 3, line = -3, outer = TRUE)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Tipo", which.class="RENTABLE", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Página", which.class="RENTABLE", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Source.code", which.class="RENTABLE", main="")
+partialPlot(ico_rf, pred.data = ico_train, x.var = "White.Paper", which.class="RENTABLE",main="")
+
+
+
+
+
+# Varia#Parciales 
+par(mfrow=c(1,4))
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Búsquedas", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Variación.bitcóin", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "ICOs.por.mes", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Oferta", main="")
+
+mtext("Gráfico 2", side = 3, line = -3, outer = TRUE)
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Tipo", which.class="NO_RENTABLE", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Página", main="")
+
+partialPlot(ico_rf, pred.data = ico_train, x.var = "Source.code", main="")
+partialPlot(ico_rf, pred.data = ico_train, x.var = "White.Paper", main="")
+
+
+
+
+
+
+
+
+
+
+#importancia
+
+vip(ico_rf, geom="point", horizontal = FALSE, size = 1.5)  # Figure 1  # Figure 1
+
+
+
+```
+
+
+
+Shap values
+```{r, echo = TRUE, message=FALSE, warning=FALSE}
+
+library(xgboost)
+library(shapr)
+library("DALEX")
+explain_rf <- DALEX::explain(model = ico_rf,  
+                             data = ico_train[-1],
+                             y = ico_train$Rentabilidad, 
+                             label = "Gráfico 4")
+
+shap_ICO <- predict_parts(explainer = explain_rf, 
+                            new_observation = ico_test, 
+                            type = "shap",
+                            B = 25)
+plot(shap_ICO)
+
+plot(shap_ICO, show_boxplots = FALSE) 
+
+```
+
+#KNN
+```{r, echo = TRUE, message=FALSE, warning=FALSE}
+library(class)
+library(tidyverse)
+
+kico=read.csv("Knn_bas_tes.csv", sep = ";", stringsAsFactors = TRUE, header = TRUE, dec = ",")
+kico=kico[-1]
+str(kico)
+
+#Normalizar
+
+
+minmax <- function(x)
+{
+  return((x-min(x))/ (max(x)-min(x)))
+}
+
+kico_n <- as.data.frame(lapply(kico, minmax))
+summary(kico_n)
+
+
+#Prueba y entrenamiento
+
+
+set.seed(821)
+train_sample <- sample(337,267)
+ICO_train <- kico_n[train_sample, ]
+ICO_test <- kico_n[-train_sample, ]
+
+#Outcomes
+ICO_train_y=ICO_train[1]
+ICO_test_y=ICO_test[1]
+
+ICO_train_y=as.matrix(ICO_train_y)
+ICO_test_y=as.matrix(ICO_test_y)
+
+#base
+ICO_train <- ICO_train[-1]
+ICO_test <- ICO_test[-1]
+#KNN
+
+ICO_test_pred <- knn(train=ICO_train, test=ICO_test, cl=ICO_train_y, k=16)
+
+#Se usa 18 vecinos ya que es la raiz de 677, el tama?o de la base entrnamiento
+
+library(gmodels)
+CrossTable(x=ICO_test_y, y=ICO_test_pred, prop.chisq=FALSE)
+
+#Desempeño
+library(caret)
+confusionMatrix(ICO_test_y, ICO_test_pred)
+
+
+```
+
+

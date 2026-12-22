@@ -1,0 +1,22 @@
+cff-version: 1.2.0
+message: "Si usas este trabajo, cítalo así."
+title: "Análisis de la rentabilidad de largo plazo de las ICO"
+type: report
+authors:
+  - family-names: "Vega Barbosa"
+    given-names: "Juan Camilo"
+date-released: 2022-12-07
+url: "https://repositorio.uniandes.edu.co/entities/publication/d4d3185e-3aa5-413e-a51b-2fc9c2ed1f1a"
+repository-code: "https://github.com/CamiloVga/tesis-rentabilidad-criptomonedas-ico"
+keywords:
+  - ICO
+  - Initial Coin Offering
+  - criptomonedas
+  - machine learning
+  - random forest
+  - logit
+  - lasso
+abstract: >-
+  Tesis de la Maestría en Economía de la Universidad de los Andes. Con 357 ICO emitidas entre 2014 y 2018, compara
+  árbol de decisión, bosque aleatorio, Logit y Logit-Lasso para clasificar su rentabilidad de largo plazo; las
+  búsquedas en Google y el VIX son las variables más importantes y se asocian con ICO no rentables.
